@@ -140,6 +140,26 @@
     return compareScore(a, b);
   }
 
+  /** 按未弃牌座位的投入上限分池；所有座位的已投入筹码都留在池中。 */
+  function buildSidePots(seats) {
+    const live = seats.filter(s => !s.folded);
+    const limits = [...new Set(live.map(s => s.invested))].sort((a, b) => a - b);
+    const total = seats.reduce((sum, s) => sum + s.invested, 0);
+    let allocated = 0;
+    const pots = [];
+    for (const limit of limits) {
+      // 最高一层收齐剩余筹码。只有一位可领取时，未被跟注的投入也归还本人。
+      const cappedTotal = limit === limits[limits.length - 1] ? total
+        : seats.reduce((sum, s) => sum + Math.min(s.invested, limit), 0);
+      const amount = cappedTotal - allocated;
+      if (amount > 0) {
+        pots.push({ amount, eligible: live.filter(s => s.invested >= limit).map(s => s.idx) });
+      }
+      allocated = cappedTotal;
+    }
+    return pots;
+  }
+
   /** 生成手牌的简写表示，如 "AKs"、"QJo"、"77" */
   function handNotation(hole) {
     const [a, b] = hole.slice().sort((x, y) => cardValue(y) - cardValue(x));
@@ -255,7 +275,7 @@
   window.PokerCore = {
     SUITS, SUIT_SYMBOL, RANKS, RANK_VALUE, HAND_NAMES,
     newDeck, shuffle, cardRank, cardSuit, cardValue,
-    evaluate7, compareHands, handNotation, cardDisplay, holeTier,
+    evaluate7, compareHands, buildSidePots, handNotation, cardDisplay, holeTier,
     countOuts, realizeEquity
   };
 })();

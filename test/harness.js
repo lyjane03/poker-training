@@ -12,6 +12,7 @@
  */
 'use strict';
 
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
@@ -105,21 +106,81 @@ function flushTimers() {
 }
 
 /* ---------- 加载产品代码 ---------- */
-for (const f of ['cards.js', 'store.js', 'game.js']) {
+for (const f of ['cards.js', 'range-core.js', 'store.js', 'game-strategy.js', 'game.js']) {
   (0, eval)(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'));
 }
 
 /* ---------- 驱动对局 ---------- */
 let stuck = 0, finished = 0;
 
-for (let round = 0; round < rounds; round++) {
-  // 预建 #game-hands（renderHome 不会主动 querySelector 它，读值发生在点击开始后）
+function startMatch(hands) {
   const handsSel = makeEl('select');
-  handsSel.value = String(handsTarget);
+  handsSel.value = String(hands);
   staticEls.set('#game-hands', handsSel);
-
+  // renderHome 重建开始按钮；模拟页面也应丢弃上一场按钮的监听器。
+  staticEls.set('#game-start', makeEl('button'));
   window.Game.renderHome();
   staticEls.get('#game-start').click();
+}
+
+function checkSettlement() {
+  const pc = window.PokerCore;
+  const seats = [20, 75, 100, 50, 0, 0].map((invested, idx) =>
+    ({ idx, invested, folded: idx >= 3 }));
+  assert.deepEqual(pc.buildSidePots(seats), [
+    { amount: 80, eligible: [0, 1, 2] },
+    { amount: 140, eligible: [1, 2] },
+    { amount: 25, eligible: [2] }
+  ]);
+
+  // 所有人拿弱牌，固定 AI 选择弃牌。第一手玩家偷盲，第二手玩家弃牌。
+  const firstRound = ['2s', '3d', '4s', '2h', '3s', '4c'];
+  const secondRound = ['7h', '8c', '9d', '8s', '9c', 'Th'];
+  const dealOrder = firstRound.concat(secondRound);
+  const shuffle = pc.shuffle;
+  const random = Math.random;
+  try {
+    pc.shuffle = deck => deck.length === 52
+      ? deck.filter(c => !dealOrder.includes(c)).concat(dealOrder.slice().reverse())
+      : shuffle(deck);
+    Math.random = () => 0.99;
+    startMatch(2);
+    flushTimers();
+    interactive.find(el => el.id === 'raise-amt').value = '3';
+    interactive.find(el => el.dataset.act === 'raise').click();
+    flushTimers();
+    interactive.find(el => el.id === 'hand-next').click();
+    flushTimers();
+    interactive.find(el => el.dataset.act === 'fold').click();
+    flushTimers();
+    interactive.find(el => el.id === 'hand-next').click();
+
+    const match = window.Store.loadAll()[0];
+    const [first, second] = match.details;
+    const lineup = first.players.slice(1).map(p => [p.name, p.style]);
+    assert.equal(new Set(lineup.map(p => p[1])).size, 4);
+    assert.ok(lineup.some(p => p[1] === '松被动跟注站'));
+    assert.deepEqual(second.players.slice(1).map(p => [p.name, p.style]), lineup);
+    assert.equal(first.heroDelta, 1.5);
+    assert.match(first.result, /你 赢得底池/);
+    assert.equal(second.heroDelta, 0);
+    assert.match(second.result, /你弃牌，AI.*赢得底池/);
+    assert.equal(match.totalDelta, 1.5);
+    assert.deepEqual(first.reviews.map(r => r.action.type), ['raise']);
+    assert.deepEqual(second.reviews.map(r => r.action.type), ['fold']);
+    assert.equal(match.goodActions, 1);
+    assert.equal(match.badActions, 0);
+  } finally {
+    pc.shuffle = shuffle;
+    Math.random = random;
+  }
+}
+
+checkSettlement();
+console.log('分层底池、偷盲盈亏与连续两手独立点评通过');
+
+for (let round = 0; round < rounds; round++) {
+  startMatch(handsTarget);
 
   let steps = 0;
   const MAX = 3000;

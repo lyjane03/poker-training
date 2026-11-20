@@ -34,7 +34,7 @@ global.window = {};
 global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 global.alert = () => {};
 
-for (const f of ['cards.js', 'store.js', 'game.js']) {
+for (const f of ['cards.js', 'range-core.js', 'store.js', 'game-strategy.js', 'game.js']) {
   (0, eval)(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'));
 }
 

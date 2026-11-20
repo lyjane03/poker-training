@@ -14,8 +14,7 @@
 
   const STREETS = ['preflop', 'flop', 'turn', 'river'];
   const STREET_CN = { preflop: '翻牌前', flop: '翻牌圈', turn: '转牌圈', river: '河牌圈' };
-  const STYLE_NAME = { standard: '标准均衡', tight: '紧弱', loose: '松凶' };
-  const AI_STYLES = ['standard', 'tight', 'loose'];
+  const strategy = window.GameStrategy;
   const AI_NAMES = ['AI·北', 'AI·东', 'AI·南', 'AI·西', 'AI·中'];
 
   const SEAT_COUNT = 6;              // 6-max
@@ -27,7 +26,7 @@
 
   function newState(handsTarget) {
     return {
-      handsTarget, handsPlayed: 0,
+      handsTarget, handsPlayed: 0, lineup: strategy.newLineup(),
       results: [],            // 每手结算
       log: [],                // 跨手滚动日志（HTML）
       handOver: true, busy: false
@@ -40,7 +39,7 @@
     $('#game-home').innerHTML = `
       <div class="panel">
         <h2>自由练习模式</h2>
-        <p class="sub">6-max 多人实战桌：你与 5 个风格各异的 AI 对战。每手结束后，系统逐条点评你的每个决策并引用对应策略理论；所有摊牌手牌都会公开供复盘学习。筹码以 BB 计，每手重置为 100BB，庄家（按钮）逐手轮换。</p>
+        <p class="sub">6-max 多人实战桌：五名对手的牌风整场固定。每手结束后，系统逐条点评你的每个决策并引用对应策略理论；所有摊牌手牌都会公开供复盘学习。筹码以 BB 计，每手重置为 100BB，庄家（按钮）逐手轮换。</p>
         <div class="quiz-stats">
           <span class="stat-chip">已完成对局 ${s.gameCount} 场</span>
           ${s.gameAvg !== null ? `<span class="stat-chip">平均操作评分 ${s.gameAvg}</span>` : ''}
@@ -58,7 +57,7 @@
         </div>
         <div class="lib-tip" style="margin-top:14px">
           <b>💡 多人桌要点</b>
-          <p>位置越靠后开池范围越宽；多人底池里边缘牌价值下降，强牌价值上升。留意左侧日志里每个 AI 的风格标签（紧弱/标准/松凶），用剥削打法针对性调整。</p>
+          <p>位置越靠后开池范围越宽；多人底池里边缘牌价值下降，强牌价值上升。留意座位上的牌风。松被动跟注站爱跟注，松凶对手则更常主动加注。</p>
         </div>
       </div>`;
     $('#game-start').addEventListener('click', () => {
@@ -81,13 +80,13 @@
       board: [],
       street: 'preflop',
       handLog: [],
+      heroActions: [], actionHistory: [], keyDecision: null,
       handOver: false, busy: false,
       dealtIdx: null
     });
 
     // —— 构建 6 人座位 ——
     // seats[0] 恒为玩家（hero），其余为 AI
-    const styles = AI_STYLES.slice().sort(() => Math.random() - 0.5);
     state.seats = [];
     for (let i = 0; i < SEAT_COUNT; i++) {
       const isHero = i === 0;
@@ -95,7 +94,7 @@
         idx: i,
         name: isHero ? '你' : AI_NAMES[(i - 1) % AI_NAMES.length],
         isHero,
-        style: isHero ? null : styles[(i - 1) % styles.length],
+        style: isHero ? null : state.lineup[i - 1],
         stack: START_STACK,
         invested: 0,        // 本手总投入（用于盈亏与边池）
         bet: 0,             // 本街已下注额
@@ -211,6 +210,8 @@
     const name = s.isHero ? '你' : s.name;
     const pos = shortPos(idx);
 
+    if (s.isHero) recordHeroAction(type, amount, toCall);
+
     if (type === 'fold') {
       s.folded = true;
       s.lastAction = '弃牌';
@@ -225,11 +226,12 @@
     } else if (type === 'raise') {
       // amount = 本街追加投入总额（含跟注部分）
       postBet(idx, amount);
-      s.lastAction = `${state.street === 'preflop' ? '加注到' : '下注'} ${fmt(s.bet)}`;
-      log(`${name}（${pos}）${state.street === 'preflop' ? '加注到' : '下注'} ${fmt(s.bet)}BB${s.allIn ? '（全下）' : ''}`);
+      const label = state.street === 'preflop' || toCall > 0 ? '加注到' : '下注';
+      s.lastAction = `${label} ${fmt(s.bet)}`;
+      log(`${name}（${pos}）${s.lastAction}BB${s.allIn ? '（全下）' : ''}`);
     }
 
-    if (s.isHero) recordHeroAction(type, amount, toCall);
+    state.actionHistory.push({ street: state.street, idx, position: pos, type, total: s.bet });
 
     // —— 行动轮闭合判定（needAct 集合方案）——
     // 任何人行动完毕即从 needAct 移除；加注/下注（含全下加注）则重新要求其他所有可行动者表态。
@@ -295,84 +297,40 @@
   function aiDecide(idx) {
     const s = state.seats[idx];
     const toCall = toCallOf(idx);
-    const style = s.style;
-    const tier = PC.holeTier(s.hole);
-    const made = state.board.length >= 3
-      ? PC.evaluate7(s.hole.concat(state.board)).category : -1;
-    const aggro = style === 'loose' ? 1.5 : style === 'tight' ? 0.7 : 1;
-    const sticky = style === 'tight' ? 0.7 : style === 'loose' ? 1.4 : 1;
-    const pot = state.seats.reduce((sum, x) => sum + x.invested, 0);
+    const others = activePlayers().filter(other => other.idx !== idx);
+    const actingOthers = others.filter(other => !other.allIn);
+    const order = i => (i - state.dealerIdx + SEAT_COUNT - 1) % SEAT_COUNT;
+    let inPosition = actingOthers.every(other => order(idx) > order(other.idx));
 
-    // 位置松紧调整：后位可放宽，盲位更紧
-    const rel = (idx - state.dealerIdx + SEAT_COUNT) % SEAT_COUNT;
-    const posFactor = rel === 0 ? 1.2 : rel <= 2 ? 0.8 : rel >= 4 ? 1.05 : 1; // BTN 宽 / 盲位紧 / CO-MP 稍宽
-
-    if (state.street === 'preflop') {
-      if (toCall <= 0) { // 大盲 option 或翻牌后
-        if (tier === 'premium' && Math.random() < 0.85 * aggro) return ['raise', 2.5];
-        if (tier === 'strong' && Math.random() < 0.45 * aggro) return ['raise', 2.5];
-        return ['check'];
+    let highBet = state.street === 'preflop' ? BB_AMOUNT : 0;
+    let minRaise = BB_AMOUNT;
+    let actedAt = null;
+    for (const a of state.actionHistory) {
+      if (a.street !== state.street) continue;
+      if (a.idx === idx) actedAt = a.total;
+      if (a.type === 'raise') {
+        minRaise = Math.max(minRaise, a.total - highBet);
+        highBet = a.total;
+        if (state.street === 'preflop') inPosition = order(idx) > order(a.idx);
       }
-      if (tier === 'premium') return ['raise', Math.min(toCall * 3 + 2, s.stack)];
-      if (tier === 'strong') return Math.random() < 0.6 ? ['call'] : ['raise', Math.min(toCall * 3, s.stack)];
-      if (tier === 'playable') {
-        if (toCall <= 4 * sticky * posFactor) return ['call'];
-        return Math.random() < 0.25 * sticky * posFactor ? ['call'] : ['fold'];
-      }
-      // weak
-      if (toCall <= 1.5 * sticky && Math.random() < 0.3 * sticky * posFactor) return ['call'];
-      if (Math.random() < 0.06 * aggro * posFactor) return ['raise', Math.min(toCall * 3, s.stack)];
-      return ['fold'];
     }
-
-    // —— 翻牌后 ——
-    if (toCall <= 0) {
-      if (made >= 2 || (made === 1 && Math.random() < 0.6 * aggro)) {
-        return ['raise', Math.min(Math.max(2, Math.round(pot * 0.55)), s.stack)];
-      }
-      if (made === 0 && Math.random() < 0.2 * aggro) {
-        return ['raise', Math.min(Math.max(2, Math.round(pot * 0.45)), s.stack)];
-      }
-      return ['check'];
-    }
-    const potOdds = toCall / (pot + toCall);
-    if (made >= 3) {
-      return Math.random() < 0.6 * aggro
-        ? ['raise', Math.min(toCall + Math.max(2, Math.round(pot * 0.7)), s.stack)]
-        : ['call'];
-    }
-    if (made === 2) return ['call'];
-    if (made === 1) {
-      if (potOdds < 0.35 * sticky) return ['call'];
-      return Math.random() < 0.5 * sticky ? ['call'] : ['fold'];
-    }
-    return Math.random() < 0.2 * sticky && potOdds < 0.25 ? ['call'] : ['fold'];
+    // 只暴露自己的牌，最多投入到仍有人可以匹配的金额。
+    const cover = Math.max(...others.map(other => other.bet + other.stack));
+    return strategy.decide({
+      idx, position: shortPos(idx), inPosition, style: s.style, hole: s.hole,
+      board: state.board, street: state.street, previousStreet: STREETS[STREETS.indexOf(state.street) - 1],
+      history: state.actionHistory, players: others.length + 1, pot: potTotal(),
+      bet: s.bet, stack: s.stack, toCall, minRaise, maxPay: Math.min(s.stack, Math.max(0, cover - s.bet)),
+      canRaise: actingOthers.length > 0 && (actedAt === null || highBet - actedAt >= minRaise)
+    });
   }
 
   /* ================= 结算（含边池） ================= */
   function settle() {
     state.handOver = true;
 
-    // —— 构建边池 ——
-    // sidePots: [{ amount, eligible: Set<seatIdx> }]
-    const contenders = state.seats.filter(s => !s.folded);
-    const sidePots = [];
-    let remaining = state.seats.map(s => s.invested);
-    while (true) {
-      const active = state.seats.filter((s, i) => !s.folded && remaining[i] > 0);
-      if (!active.length) break;
-      const minInvest = Math.min(...active.map((s, i) => remaining[state.seats.indexOf(s)]));
-      const layer = { amount: 0, eligible: new Set() };
-      state.seats.forEach((s, i) => {
-        if (!s.folded && remaining[i] > 0) {
-          const take = Math.min(minInvest, remaining[i]);
-          layer.amount += take;
-          remaining[i] -= take;
-          layer.eligible.add(i);
-        }
-      });
-      sidePots.push(layer);
-    }
+    const contenders = activePlayers();
+    const sidePots = PC.buildSidePots(state.seats);
 
     // —— 分配底池 ——
     const awards = new Map(); // seatIdx -> 赢得金额
@@ -383,12 +341,16 @@
       }
     });
 
-    let resultParts = [];
+    const resultParts = [];
     for (const pot of sidePots) {
-      const eligible = [...pot.eligible].map(i => state.seats[i]);
+      const eligible = pot.eligible.map(i => state.seats[i]);
       if (eligible.length === 1) {
         // 只有一人 eligible（其他人都弃牌或投入更少），直接赢得
-        awards.set(eligible[0].idx, (awards.get(eligible[0].idx) || 0) + pot.amount);
+        const winner = eligible[0];
+        awards.set(winner.idx, (awards.get(winner.idx) || 0) + pot.amount);
+        resultParts.push(contenders.length === 1
+          ? `${winner.name} 赢得底池`
+          : `${winner.name} 分得 ${fmt(pot.amount)}BB`);
         continue;
       }
       // 比大小
@@ -418,19 +380,7 @@
 
     const hero = state.seats[0];
     const heroDelta = (awards.get(0) || 0) - hero.invested;
-    const heroWon = (awards.get(0) || 0) > 0;
-    const showdown = activePlayers().length >= 2;
-
-    let resultText;
-    if (hero.folded) {
-      const winner = [...awards.entries()].sort((a, b) => b[1] - a[1])[0];
-      const wName = winner ? (state.seats[winner[0]].isHero ? '你' : state.seats[winner[0]].name) : '—';
-      resultText = `你弃牌，${wName} 赢得底池`;
-    } else if (heroWon) {
-      resultText = resultParts.join('；');
-    } else {
-      resultText = resultParts.join('；');
-    }
+    const resultText = (hero.folded ? '你弃牌，' : '') + resultParts.join('；');
 
     const settleMsg = `🏁 ${resultText}（本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)}BB）`;
     logMeta(settleMsg, true);
@@ -462,13 +412,31 @@
 
   /* ================= 玩家决策点评 ================= */
   function recordHeroAction(type, amount, toCall) {
-    state.heroActions = state.heroActions || [];
+    const current = state.actionHistory.filter(a => a.street === state.street);
+    const bettor = current.filter(a => a.type === 'raise').at(-1);
+    if (bettor && bettor.idx !== 0 && toCall > 0) {
+      const price = Math.min(toCall, state.seats[0].stack);
+      const odds = Math.round(price / (potTotal() + price) * 100);
+      const priority = odds + 5 * STREETS.indexOf(state.street);
+      if (!state.keyDecision || priority > state.keyDecision.priority) {
+        const seat = state.seats[bettor.idx];
+        const previous = STREETS[STREETS.indexOf(state.street) - 1];
+        const previousBettor = state.actionHistory.filter(a => a.street === previous && a.type === 'raise').at(-1);
+        const again = previousBettor && previousBettor.idx === bettor.idx ? '，上一街最后一次主动下注也来自他' : '';
+        const calls = current.slice(current.indexOf(bettor) + 1).filter(a => a.type === 'call').length;
+        const callers = calls ? `，已有 ${calls} 人跟注` : '';
+        const raised = state.street === 'preflop' || current.some(a => a.type === 'raise' && a !== bettor);
+        const clue = `行动前的线索：${seat.name}（${bettor.position}，${strategy.profiles[seat.style].name}）` +
+          `本街${raised ? '加注到' : '下注'} ${fmt(bettor.total)}BB${again}${callers}。跟注 ${fmt(price)}BB 需要约 ${odds}% 胜率。`;
+        state.keyDecision = { index: state.heroActions.length, priority, clue };
+      }
+    }
     state.heroActions.push({
       street: state.street,
       board: state.board.slice(),
       type, amount,
       toCall,
-      pot: state.seats.reduce((sum, s) => sum + s.invested, 0)
+      pot: potTotal()
     });
   }
 
@@ -568,7 +536,8 @@
 
   /* ================= 手/场 结束 ================= */
   function finishHand(resultText, heroDelta) {
-    const reviews = (state.heroActions || []).map(a => ({ ...reviewAction(a), action: a }));
+    const reviews = state.heroActions.map(a => ({ ...reviewAction(a), action: a }));
+    if (state.keyDecision) reviews[state.keyDecision.index].body += ' ' + state.keyDecision.clue;
     const scoreMap = { good: 100, mixed: 60, bad: 20 };
     const score = reviews.length
       ? Math.round(reviews.reduce((s, r) => s + scoreMap[r.grade], 0) / reviews.length)
@@ -584,7 +553,7 @@
       heroPos: positionName(0),
       players: state.seats.map(s => ({
         name: s.isHero ? '你' : s.name,
-        style: s.style ? STYLE_NAME[s.style] : null,
+        style: s.style ? strategy.profiles[s.style].name : null,
         folded: s.folded,
         notation: state.reveal[s.idx] ? state.reveal[s.idx].notation : null,
         categoryName: state.reveal[s.idx] ? state.reveal[s.idx].categoryName : null
@@ -706,7 +675,7 @@
             return `
             <div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${isToAct ? 'to-act' : ''}">
               <div class="who">
-                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${STYLE_NAME[s.style]}` : ''}</span>
+                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${strategy.profiles[s.style].name}` : ''}</span>
                 <span class="chips">${fmt(s.stack)} BB${s.allIn ? ' · 全下' : ''}</span>
               </div>
               <div class="seat-pos">${shortPos(idx)}${s.bet > 0 ? ` · 注 ${fmt(s.bet)}` : ''}${s.lastAction ? ` · ${esc(s.lastAction)}` : ''}</div>
@@ -801,7 +770,7 @@
             return `
             <div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''}">
               <div class="who">
-                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${STYLE_NAME[s.style]}` : ''}</span>
+                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${strategy.profiles[s.style].name}` : ''}</span>
                 <span class="chips">${shortPos(idx)}</span>
               </div>
               <div class="pcards" style="margin-top:6px">
