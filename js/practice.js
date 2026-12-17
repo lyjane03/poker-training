@@ -275,6 +275,9 @@
       panel().scrollTop = 0;
       bindToolbar(i);
       find('lib').onclick = () => Library.open(q.lib, { returnView: view, returnLabel: name });
+      const explanation = document.createElement('div');
+      find('lib').before(explanation);
+      window.Mentor.explain(explanation, r);
       const more = panel().querySelector('.pr-more');
       if (more && review == null) more.ontoggle = () => {
         if (!more.isConnected || !active()) return;

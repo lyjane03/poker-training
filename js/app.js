@@ -42,18 +42,12 @@
     if (demo) return positionDemo();
     const node = $('#daily');
     node.innerHTML = `<div class="spotlight">
-      <div id="suggestion"><strong class="accent">自主练习</strong>
-        <h1>同样是顶对，下多大？</h1>
-        <p>拿着同一手 A K，只换翻牌。想一想，哪些更弱的牌愿意跟注？</p>
-        <button class="gold-btn" id="start-contrast" data-open="contrast">练 3 手</button>
-        <button class="gold-link" id="another">换一个</button>
-      </div>
+      <div id="suggestion"></div>
       <div class="home-art" aria-hidden="true">
         <div class="home-felt"></div>
         <b data-rank="A">♠</b><b data-rank="K">♥</b>
         <i class="token"></i><i class="token purple"></i><i class="token"></i><i class="token purple"></i>
       </div></div>`;
-    $('#another').onclick = () => switchView('contrast', {variant:'transfer'});
     const draft = Evidence.loadDraft();
     const suggestion = $('#suggestion');
     if (draft && ['quiz','draws','drill','range','contrast'].includes(draft.view)) {
@@ -66,7 +60,7 @@
       $('#end-draft').onclick = () => {
         if (confirm('确认结束这组练习？已保存的其他训练记录会保留。') && Evidence.clearDraft(draft.sessionId)) home();
       };
-    }
+    } else Mentor.home(suggestion);
   }
 
   function section(name, mode = rangeMode) {
@@ -101,6 +95,7 @@
     back.hidden = !tool || !source;
     back.textContent = '返回' + (tabs.find(t => t.dataset.view === section(source?.name, source?.mode))?.textContent || '原处');
     $('#show-demo').hidden = !back.hidden;
+    $('#favorites').hidden = !back.hidden;
     if (resume) modules[name]?.resume?.();
     else if (name === 'practice') home();
     else if (name === 'range') {
@@ -125,6 +120,7 @@
     switchView(route.dataset.view || route.dataset.open || 'practice');
   });
   back.onclick = () => { if (source) switchView(source.name, {mode:source.mode}); };
+  $('#favorites').onclick = () => switchView('history', {favorites:true});
   $('#show-demo').onclick = () => { source = null; demo = true; switchView('practice'); };
   window.App = { switchView, canStart, current: () => current };
   demo = !Evidence.preferences().demoSeen && !Evidence.loadDraft() && !Store.loadAll().length;

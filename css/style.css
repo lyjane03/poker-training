@@ -930,3 +930,12 @@ body { min-height:100svh; background:var(--side); }
 }
 .range-lookup-body { overflow-wrap:anywhere; }
 #suggestion .gold-link { margin-inline:1em; }
+#favorites:not([hidden]) { display:flex; align-items:center; justify-content:center; gap:9px; min-width:44px; }
+#favorites svg { flex:none; }
+@media(max-width:960px) {
+  #favorites span { display:none; }
+  .nav-end { gap:8px; }
+}
+@media(max-width:720px) {
+  #show-demo { display:none; }
+}

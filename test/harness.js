@@ -113,7 +113,7 @@ function flushTimers() {
 }
 
 /* ---------- 加载产品代码 ---------- */
-for (const f of ['cards.js', 'range-core.js', 'store.js', 'table.js', 'evidence.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
+for (const f of ['cards.js', 'range-core.js', 'store.js', 'table.js', 'evidence.js', 'observations.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   if (f === 'game.js') {
     // 只在隔离 mock 中构造短筹码局面；正式版仍从 100BB 开始，且没有测试状态入口。

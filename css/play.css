@@ -126,3 +126,5 @@ body #history-panel:has(.coach-analysis) { max-width:none; margin:0; padding:0; 
   #hand-notes { display:block; margin:auto; }
   .play-finish .lesson-tools .btn { flex:1 1 auto; }
 }
+
+@media(max-width:720px) { .coach-comparison .review-answer summary { min-height:44px; } }

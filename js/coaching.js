@@ -171,6 +171,11 @@
     a.root.innerHTML = `<div class="coach-analysis">${window.TableView.layout(reviewTable(ctx),right)}</div>`;
     a.root.querySelector('.coach-analysis h2')?.focus({preventScroll:true});
     a.root.querySelector('.coach-analysis')?.scrollIntoView({block:'start'});
+    if (a.answer && window.Mentor) {
+      const host = document.createElement('div');
+      a.root.querySelector('.coach-comparison .review-answer').before(host);
+      window.Mentor.review(host, ctx);
+    }
     if (!a.answer && ctx.legal.raise) {
       const input = a.root.querySelector('[data-coach-amount]');
       input.addEventListener('input', () => updateAmount(ctx,input,a.root.querySelector('[data-coach-total]')));
