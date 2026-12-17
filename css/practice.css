@@ -114,3 +114,47 @@ button.pr-row:hover,button.pr-row:focus-visible { background:#4b5c83; border-rad
   #view-contrast .tv-footer { margin-top:4px; }
   #view-contrast .pr-tools { margin-bottom:0; }
 }
+
+/* 自选练习沿用大厅的文字层级，把组题控件留在同一处。 */
+:is(#quiz-home,#draws-home,#drill-home) .panel {
+  padding:clamp(20px,4vh,52px) 0; color:white; background:none; box-shadow:none; border:none; margin:0;
+}
+:is(#quiz-home,#draws-home,#drill-home) h2 { font-size:clamp(26px,2.75vw,40px); line-height:1.4; }
+:is(#quiz-home,#draws-home,#drill-home) .sub { color:var(--muted); font-size:16px; max-width:44em; line-height:1.85; margin:1em 0; }
+:is(#quiz-home,#draws-home,#drill-home) .quiz-stats { gap:8px 24px; }
+:is(#quiz-home,#draws-home,#drill-home) .stat-chip {
+  color:var(--gold); background:transparent; font-size:15px; padding:0;
+}
+:is(#quiz-home,#draws-home,#drill-home) .filters {
+  gap:16px; margin:32px 0 20px; padding:26px clamp(18px,2.3vw,34px);
+  background:var(--bg); border-radius:18px;
+}
+:is(#quiz-home,#draws-home,#drill-home) .filter-group { flex:auto; min-width:0; }
+:is(#quiz-home,#draws-home,#drill-home) label { color:var(--muted); font-size:15px; margin-bottom:4px; }
+:is(#quiz-home,#draws-home,#drill-home) select { height:50px; min-width:0; width:100%; font-size:15px; }
+:is(#quiz-home,#draws-home,#drill-home) .gold-btn { min-height:50px; min-width:7em; flex:auto; font-size:17px; border-radius:10px; }
+#draws-home .lib-tip { background:none; border-left:3px solid var(--gold); padding:0 18px; margin-top:42px; }
+#draws-home .lib-tip b { color:var(--gold); font-size:18px; }
+#draws-home .lib-tip p { color:white; font-size:16px; }
+#quiz-home .panel + .panel h2 { font-size:23px; }
+#quiz-home .q-card { background:none; border:none; border-bottom:1px solid #ffffff36; padding:18px 0; border-radius:0; margin:0; }
+#quiz-home .q-card:first-child { border-top:1px solid #ffffff36; }
+#quiz-home .q-scenario { color:var(--muted); font-size:15px; }
+#quiz-home .q-status { color:var(--gold); }
+#quiz-home .q-status.done { color:#8df1d8; }
+#quiz-home .empty { color:white; }
+@media(max-width:720px){
+  :is(#quiz-home,#draws-home,#drill-home) .filters { margin:18px 0; padding:18px 14px; gap:12px; }
+  :is(#quiz-home,#draws-home,#drill-home) .filter-group { flex:1 1 45%; }
+  :is(#quiz-home,#draws-home,#drill-home) .sub { font-size:15px; margin:.55em 0; }
+  #quiz-home .filter-group:has(#quiz-scope), #draws-home .filter-group:has(#draws-timed) { flex-basis:100%; }
+}
+@media(max-width:400px){
+  :is(#quiz-home,#draws-home,#drill-home) .filter-group:has(#quiz-diff,#drill-cat) { flex-basis:100%; }
+}
+@media(min-width:1080px) {
+  #quiz-home .filters { display:grid; grid-template-columns:1.1fr 1.2fr 1.75fr .76fr 1.25fr auto; gap:12px; }
+}
+@media(max-width:480px) {
+  :is(#quiz-home,#drill-home) .filter-group:has(#quiz-timed,#drill-timed) { flex-basis:100%; }
+}

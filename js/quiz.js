@@ -38,20 +38,20 @@
     $('#quiz-home').innerHTML = `
       <div class="panel">
         <h2>策略题库训练</h2>
-        <p class="sub">覆盖起手牌、位置、下注尺度、GTO 基础、剥削打法、多人底池、翻牌后多街、范围阅读、3Bet/4Bet 底池九大主题，按难度循序渐进。提交后立即获得评分与理论解析。</p>
+        <p class="sub">从起手牌到多街决策，共九个主题。可以按难度练习，也可以只练错题。</p>
         <div class="quiz-stats">
           <span class="stat-chip">题库共 ${QUESTIONS.length} 题</span>
           <span class="stat-chip">历史最佳达到 80 分 ${mastered} 题</span>
-          ${wrong ? `<span class="stat-chip" style="background:#fff1f0;color:var(--red)">待巩固 ${wrong} 题</span>` : ''}
+          ${wrong ? `<span class="stat-chip">待巩固 ${wrong} 题</span>` : ''}
           ${Practice.stats('quiz')}
         </div>
         <div class="filters">
           <div class="filter-group">
-            <label>主题分类</label>
+            <label for="quiz-cat">主题分类</label>
             <select id="quiz-cat">${catOptions}</select>
           </div>
           <div class="filter-group">
-            <label>难度</label>
+            <label for="quiz-diff">难度</label>
             <select id="quiz-diff">
               <option value="all">由浅入深（全部）</option>
               <option value="1">入门</option>
@@ -60,7 +60,7 @@
             </select>
           </div>
           <div class="filter-group">
-            <label>题目范围</label>
+            <label for="quiz-scope">题目范围</label>
             <select id="quiz-scope">
               <option value="all">全部题目</option>
               <option value="unmastered">只练未掌握（&lt;80 分或未作答）</option>
@@ -68,7 +68,7 @@
             </select>
           </div>
           <div class="filter-group">
-            <label>本次题数</label>
+            <label for="quiz-count">本次题数</label>
             <select id="quiz-count">
               <option value="3">3 题</option>
               <option value="5">5 题</option>
@@ -77,7 +77,7 @@
             </select>
           </div>
           ${Practice.timing('quiz', '每题 30 秒')}
-          <button class="btn primary" id="quiz-start">开始训练</button>
+          <button class="gold-btn" id="quiz-start">开始训练</button>
         </div>
       </div>
       <div class="panel">

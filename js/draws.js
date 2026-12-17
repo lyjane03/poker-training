@@ -211,7 +211,7 @@
           <select id="draws-count"><option value="3">3 题</option><option value="5">5 题</option>
             <option value="10" selected>10 题</option><option value="20">20 题</option></select></div>
         ${Practice.timing('draws','翻牌 30 秒 / 转牌 15 秒')}
-        <button class="btn primary" id="draws-start">开始特训</button>
+        <button class="gold-btn" id="draws-start">开始特训</button>
       </div>
       <div class="lib-tip"><b>二四法则</b>
         <p>到河牌还看两张牌时，补牌数乘 4% 粗估命中率。只剩一张牌就乘 2%。补牌较多时误差会增大。</p>

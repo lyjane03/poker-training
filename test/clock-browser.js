@@ -1,0 +1,34 @@
+// 真实30秒时钟。工具停留时间不能计入场景题，超时只能结算一次。
+'use strict';
+const assert = require('node:assert/strict');
+const { withBrowser } = require('./browser');
+const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+withBrowser(async ({navigateTrainer,click,evaluate,shot,resize,until})=>{
+  await resize(390,844);
+  await navigateTrainer();
+  await click('.tab[data-view=tools]');
+  await click('#return-session');
+  assert.ok(await evaluate('!!document.querySelector("#start-contrast")'));
+  await click('[data-open=drill]');
+  await evaluate("document.querySelector('#drill-timed').value='on'");
+  await click('#drill-start');
+  const start = Date.now();
+  await wait(1250);
+  await click('.tab[data-view=tools]');
+  const pause = await evaluate('Evidence.loadDraft()');
+  await click('#view-tools [data-open=library]');
+  await wait(2800);
+  assert.deepEqual(await evaluate('Evidence.loadDraft()'),pause);
+  await click('#return-session');
+  await shot('clock-return',false);
+  await wait(25800);
+  assert.equal(await evaluate('Evidence.loadDraft().results.length'),0);
+  await until('Evidence.loadDraft()?.results?.length===1');
+  const elapsed = Date.now()-start;
+  assert.ok(elapsed >= 32500);
+  const [entry] = await evaluate('Evidence.loadDraft().results');
+  assert.deepEqual([entry.timedOut,entry.answered,entry.elapsedMs,entry.score,entry.chosenIndex],[true,false,30000,0,null]);
+  assert.equal(await evaluate('Store.loadAll().length'),0);
+  await shot('clock-timeout');
+  console.log('首开切工具返回、实际30秒场景题通过。含工具暂停共',elapsed,'毫秒，记录',entry.elapsedMs,'毫秒，未答零分');
+},process.argv[2]).catch(e=>{console.error(e);process.exitCode=1;});

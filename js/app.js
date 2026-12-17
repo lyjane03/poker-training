@@ -84,8 +84,8 @@
     const mode = options.mode || (previous === 'tools' ? 'lookup' : 'quiz');
     const tool = name === 'range' ? mode === 'lookup' : section(name) === 'tools';
     if (tool && previous && was !== 'tools') source = { name:previous, scroll:scrollY, mode:rangeMode };
-    const returning = !tool && source?.name === name && !options.replay && !options.favorites;
-    const resume = returning && name !== 'range';
+    const returning = !tool && source?.name === name && !options.replay && !options.favorites && !options.ref;
+    const resume = returning && name !== 'range' && (name !== 'practice' || $('#daily').childElementCount > 0);
     if (previous !== name || name === 'range') modules[previous]?.pause?.();
     if (name !== 'library') Library.clearReturnContext();
     if (!tool && !resume) Coaching.close();

@@ -227,7 +227,7 @@
           <select id="drill-count"><option value="3">3 题</option><option value="5" selected>5 题</option>
           <option value="10">10 题</option><option value="0">全部</option></select></div>
         ${Practice.timing('drill','每题 30 秒')}
-        <button class="btn primary" id="drill-start">开始特训</button>
+        <button class="gold-btn" id="drill-start">开始特训</button>
       </div>
       <p class="sub">同组不重复，题目不足时练完当前类别的所有题目。</p>
     </div>`;
