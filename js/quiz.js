@@ -11,28 +11,23 @@
   const CAT_TO_LIB = { multiway: 'gto', postflop: 'gto', range: 'gto', '3bet': 'sizing' };
   const catToLib = c => CAT_TO_LIB[c] || c;
 
-  const session = {
-    questions: [], idx: 0,
-    results: [],       // { qid, chosen, score, best }
-    answered: false
-  };
-
   const $ = sel => document.querySelector(sel);
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   /* ---------- 首页 ---------- */
   // 每题的历史最好成绩：{ qid: bestScore }
   function bestScores() {
-    const best = {};
+    const best = Object.create(null);
     window.Store.query({ type: 'quiz' }).forEach(r =>
       (r.details || []).forEach(d => {
+        if (!d || !QUESTIONS.some(q => q.id === d.qid)) return;
         best[d.qid] = Math.max(best[d.qid] || 0, d.score || 0);
       }));
     return best;
   }
 
-  function renderHome() {
-    const stats = window.Store.stats();
+  function renderHome(options) {
+    if (flow.restore(options)) return;
     const best = bestScores();
     const mastered = Object.values(best).filter(s => s >= 80).length;
     const wrong = Object.values(best).filter(s => s < 80).length;
@@ -46,9 +41,9 @@
         <p class="sub">覆盖起手牌、位置、下注尺度、GTO 基础、剥削打法、多人底池、翻牌后多街、范围阅读、3Bet/4Bet 底池九大主题，按难度循序渐进。提交后立即获得评分与理论解析。</p>
         <div class="quiz-stats">
           <span class="stat-chip">题库共 ${QUESTIONS.length} 题</span>
-          <span class="stat-chip">已掌握 ${mastered} 题</span>
+          <span class="stat-chip">历史最佳达到 80 分 ${mastered} 题</span>
           ${wrong ? `<span class="stat-chip" style="background:#fff1f0;color:var(--red)">待巩固 ${wrong} 题</span>` : ''}
-          ${stats.quizAvg !== null ? `<span class="stat-chip">历史平均分 ${stats.quizAvg}</span>` : ''}
+          ${Practice.stats('quiz')}
         </div>
         <div class="filters">
           <div class="filter-group">
@@ -75,17 +70,19 @@
           <div class="filter-group">
             <label>本次题数</label>
             <select id="quiz-count">
+              <option value="3">3 题</option>
               <option value="5">5 题</option>
               <option value="10" selected>10 题</option>
               <option value="0">全部</option>
             </select>
           </div>
+          ${Practice.timing('quiz', '每题 30 秒')}
           <button class="btn primary" id="quiz-start">开始训练</button>
         </div>
       </div>
       <div class="panel">
         <h2>题目预览</h2>
-        <p class="sub">点击「开始训练」后按序作答</p>
+        <p class="sub">按历史最高分筛选错题。同难度题目随机抽取，每题选项顺序打乱。</p>
         <div id="quiz-preview"></div>
       </div>`;
 
@@ -114,7 +111,7 @@
   function pickQuestions() {
     let pool = poolByFilters();
     // 由浅入深：先难度升序，同难度内随机
-    pool = pool.slice().sort((a, b) => a.difficulty - b.difficulty || Math.random() - 0.5);
+    pool = PokerCore.shuffle(pool).sort((a, b) => a.difficulty - b.difficulty);
     const count = Number($('#quiz-count').value);
     return count > 0 ? pool.slice(0, count) : pool;
   }
@@ -142,181 +139,45 @@
       : '<div class="empty">该筛选条件下暂无题目</div>';
   }
 
-  /* ---------- 训练会话 ---------- */
+  const hints = {
+    starting: '比较你和对手可能拿到的高牌。即使击中一对，你的踢脚够好吗？',
+    position: '看你身后还有几人，以及翻牌后谁先行动。',
+    sizing: '先确定下注目标。更弱的牌会跟多少？更强的牌可能弃掉吗？',
+    gto: '把价值牌和诈唬分开，比较继续投入的代价和可赢底池。',
+    exploit: '对手哪种行动偏多？这种倾向会改变他的跟注或弃牌范围吗？',
+    multiway: '有几个人可能继续跟注？多一个对手会怎样改变你的领先机会？',
+    postflop: '比较上一街和当前牌面。哪些听牌成了？原本愿意跟注的弱牌还在吗？',
+    range: '从翻牌前开始缩小对手范围，留意哪些强牌或弱牌符合整条行动线。',
+    '3bet': '谁先加注，谁再加注？比较剩余筹码和继续投入后形成的底池。'
+  };
+  const suits = { '♠':'s', '♥':'h', '♦':'d', '♣':'c' };
+  function cards(text) {
+    return Array.from(text.matchAll(/([2-9TJQKA])([♠♥♦♣])/g), ([, rank, suit]) => rank + suits[suit]);
+  }
+
+  function question(id) {
+    const q = QUESTIONS.find(item => item.id === id);
+    if (!q) return null;
+    const { scenario: s, category, title, difficulty, theory } = q;
+    const hole = cards(s.heroHand), board = cards(s.board);
+    return {
+      title, topic: CATEGORIES[category] + ' · ' + DIFF_NAME[difficulty],
+      table: { hole, board, street: ['翻牌前', '', '', '翻牌圈', '转牌圈', '河牌圈'][board.length] },
+      facts: [s.position + ' · ' + s.stackDepth, s.potInfo, s.villainAction, s.extra],
+      options: q.options, focus: theory.name, theory: theory.points, hint: hints[category], lib: catToLib(category),
+      detail: { qid:id, title, category:CATEGORIES[category], catKey:category, difficulty, theory:theory.name, hole, board },
+      selection: (chosen, best) => ({ chosen:chosen?.key ?? null, best:best.key })
+    };
+  }
+
   function startSession() {
-    const qs = pickQuestions();
-    if (!qs.length) { alert('该条件下没有题目，请调整筛选。'); return; }
-    session.questions = qs;
-    session.idx = 0;
-    session.results = [];
-    // 选项顺序随机（避免记住「C 总是对的」这类位置模式），order[i] = 原选项下标
-    session.orders = qs.map(q => q.options.map((_, i) => i).sort(() => Math.random() - 0.5));
-    $('#quiz-home').classList.add('hidden');
-    $('#quiz-session').classList.remove('hidden');
-    renderQuestion();
+    const keys = pickQuestions().map(q => q.id);
+    if (!keys.length) { alert('该条件下没有题目，请调整筛选。'); return; }
+    flow.start(keys, { timed: $('#quiz-timed').value === 'on' });
   }
-
-  function renderQuestion() {
-    const q = session.questions[session.idx];
-    session.answered = false;
-    const s = q.scenario;
-    const pct = Math.round((session.idx / session.questions.length) * 100);
-    const order = session.orders[session.idx];
-
-    $('#quiz-session').innerHTML = `
-      <div class="panel">
-        <div class="q-head">
-          <span class="badge cat">${CATEGORIES[q.category]}</span>
-          <span class="badge d${q.difficulty}">${DIFF_NAME[q.difficulty]}</span>
-          <span style="margin-left:auto;font-size:13px;color:var(--text-dim)">
-            第 ${session.idx + 1} / ${session.questions.length} 题
-          </span>
-        </div>
-        <div class="progress"><div style="width:${pct}%"></div></div>
-        <h2>${esc(q.title)}</h2>
-        <div class="scenario">
-          <div class="row"><span class="k">你的手牌</span><span>${esc(s.heroHand)}</span></div>
-          <div class="row"><span class="k">你的位置</span><span>${esc(s.position)}</span></div>
-          <div class="row"><span class="k">筹码深度</span><span>${esc(s.stackDepth)}</span></div>
-          <div class="row"><span class="k">公共牌</span><span>${esc(s.board)}</span></div>
-          <div class="row"><span class="k">底池</span><span>${esc(s.potInfo)}</span></div>
-          <div class="row"><span class="k">对手行动</span><span>${esc(s.villainAction)}</span></div>
-          ${s.extra ? `<div class="row"><span class="k">补充信息</span><span>${esc(s.extra)}</span></div>` : ''}
-        </div>
-        <p style="font-size:14px;font-weight:600;margin-bottom:4px;">你的决策是？</p>
-        <div class="opt-list" id="opt-list">
-          ${order.map((oi, i) => `
-            <button class="opt" data-i="${i}">
-              ${'ABCDEF'[i]}. ${esc(q.options[oi].label)}
-            </button>`).join('')}
-        </div>
-        <div id="quiz-feedback"></div>
-      </div>`;
-
-    document.querySelectorAll('#opt-list .opt').forEach(btn => {
-      btn.addEventListener('click', () => answer(q, Number(btn.dataset.i)));
-    });
-  }
-
-  function answer(q, shownIdx) {
-    if (session.answered) return;
-    session.answered = true;
-
-    const order = session.orders[session.idx];
-    const chosen = q.options[order[shownIdx]];
-    const best = q.options.reduce((a, b) => (b.score > a.score ? b : a));
-    session.results.push({ qid: q.id, chosen: chosen.key, score: chosen.score, best: best.key });
-
-    // 标注选项
-    document.querySelectorAll('#opt-list .opt').forEach((btn, i) => {
-      btn.disabled = true;
-      const o = q.options[order[i]];
-      if (i === shownIdx) {
-        btn.classList.add(o.score >= 80 ? 'correct' : o.score >= 45 ? 'partial' : 'wrong');
-      } else if (o === best && best.key !== chosen.key) {
-        btn.classList.add('correct');
-      } else {
-        btn.classList.add('dim');
-      }
-    });
-
-    const scoreLabel = chosen.score >= 80 ? '✅ 优秀决策' : chosen.score >= 45 ? '🟡 可接受但非最优' : '❌ 明显错误';
-    const lastOne = session.idx === session.questions.length - 1;
-
-    $('#quiz-feedback').innerHTML = `
-      <div class="explain">
-        <div class="score-line">${scoreLabel}　本题得分：<b>${chosen.score}</b> / 100</div>
-        <p style="font-size:14px;margin-bottom:8px;">${esc(chosen.feedback)}</p>
-        ${best.key !== chosen.key ? `<p style="font-size:14px;margin-bottom:8px;"><b>最优选择：</b>${esc(best.label)}</p>` : ''}
-        <h3>📖 理论依据：${esc(q.theory.name)}</h3>
-        <ul>${q.theory.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
-        <div style="margin-top:10px">
-          <button class="btn lib-link" data-lib="${catToLib(q.category)}">📖 去知识库读「${esc(CATEGORIES[q.category])}」相关章节</button>
-        </div>
-        <div style="margin-top:12px;text-align:right">
-          <button class="btn primary" id="quiz-next">${lastOne ? '查看本组成绩' : '下一题'}</button>
-        </div>
-      </div>`;
-    document.querySelector('#quiz-feedback .lib-link').addEventListener('click', e => {
-      window.Library.open(e.currentTarget.dataset.lib, { returnView: 'quiz', returnLabel: '题库训练' });
-    });
-    $('#quiz-next').addEventListener('click', () => {
-      if (lastOne) finishSession(); else { session.idx++; renderQuestion(); }
-    });
-  }
-
-  function finishSession() {
-    const avg = Math.round(session.results.reduce((s, r) => s + r.score, 0) / session.results.length);
-    const good = session.results.filter(r => r.score >= 80).length;
-
-    // 存档
-    window.Store.add({
-      type: 'quiz',
-      title: `题库训练 ${session.questions.length} 题`,
-      avgScore: avg,
-      count: session.results.length,
-      good,
-      details: session.results.map(r => {
-        const q = session.questions.find(x => x.id === r.qid);
-        return {
-          qid: r.qid, title: q.title, category: CATEGORIES[q.category], catKey: q.category,
-          difficulty: q.difficulty, chosen: r.chosen, best: r.best, score: r.score,
-          theory: q.theory.name
-        };
-      })
-    });
-
-    const wrongOnes = session.results.filter(r => r.score < 80);
-    const grade = avg >= 80 ? '扎实，继续保持！' : avg >= 55 ? '方向正确，注意细节。' : '建议重读解析，巩固基础理论。';
-    $('#quiz-session').innerHTML = `
-      <div class="panel" style="text-align:center">
-        <h2>本组训练完成</h2>
-        <p style="font-size:44px;font-weight:800;color:var(--green-dark);margin:14px 0 4px">${avg}</p>
-        <p style="color:var(--text-dim)">平均分（满分 100） · ${good}/${session.results.length} 题达成优秀 · ${grade}</p>
-        ${wrongOnes.length ? `
-        <div style="margin-top:18px;text-align:left">
-          <h3 style="font-size:15px;margin-bottom:8px">📌 本组待巩固（${wrongOnes.length} 题）</h3>
-          ${wrongOnes.map(r => {
-            const q = session.questions.find(x => x.id === r.qid);
-            return `<div class="review-item ${r.score >= 45 ? 'mixed' : 'bad'}">
-              <div class="r-head">${esc(q.title)} · ${r.score} 分</div>
-              <div class="r-theory">📖 理论：${esc(q.theory.name)}
-                <button class="btn lib-link" data-lib="${catToLib(q.category)}" style="margin-left:8px;padding:3px 10px;font-size:12px">去读对应章节</button>
-              </div>
-            </div>`;
-          }).join('')}
-        </div>` : '<p style="margin-top:14px;color:var(--green-dark);font-weight:600">本组全部达成优秀，没有错题 🎉</p>'}
-        <div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-          ${wrongOnes.length ? '<button class="btn primary" id="quiz-retry-wrong">重练本组错题</button>' : ''}
-          <button class="btn ${wrongOnes.length ? '' : 'primary'}" id="quiz-again">再来一组</button>
-          <button class="btn" id="quiz-back">返回选题</button>
-          <button class="btn" id="quiz-history">查看历史记录</button>
-        </div>
-      </div>`;
-    document.querySelectorAll('#quiz-session .lib-link').forEach(btn =>
-      btn.addEventListener('click', () => window.Library.open(btn.dataset.lib, { returnView: 'quiz', returnLabel: '题库训练' })));
-    if (wrongOnes.length) {
-      $('#quiz-retry-wrong').addEventListener('click', () => {
-        session.questions = wrongOnes.map(r => session.questions.find(x => x.id === r.qid));
-        session.idx = 0;
-        session.results = [];
-        session.orders = session.questions.map(q => q.options.map((_, i) => i).sort(() => Math.random() - 0.5));
-        renderQuestion();
-      });
-    }
-    $('#quiz-again').addEventListener('click', () => { startSession(); });
-    $('#quiz-back').addEventListener('click', exitSession);
-    $('#quiz-history').addEventListener('click', () => {
-      exitSession();
-      window.App.switchView('history');
-    });
-  }
-
-  function exitSession() {
-    $('#quiz-session').classList.add('hidden');
-    $('#quiz-home').classList.remove('hidden');
-    renderHome();
-  }
-
-  window.Quiz = { renderHome };
+  const flow = Practice.create({
+    view:'quiz', type:'quiz', name:'题库训练', key:d => d.qid, question,
+    repeat: (keys, timed) => $('#quiz-count') ? startSession() : flow.start(keys, { timed })
+  });
+  window.Quiz = { renderHome, pause:flow.pause, resume:flow.resume };
 })();

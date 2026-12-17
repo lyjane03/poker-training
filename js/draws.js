@@ -9,27 +9,20 @@
 
   const PC = window.PokerCore;
   const $ = sel => document.querySelector(sel);
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-  const session = {
-    questions: [], idx: 0, results: [],
-    answered: false, deadline: 0, timer: null, qTotal: 0
-  };
-
   /* ---------- 题目生成 ---------- */
   const FLUSH_SUITS = ['s', 'h', 'd', 'c'];
   const r2c = (v, s) => PC.RANKS[v - 2] + s;
 
   // 目标 outs -> 构造一个翻牌场景
-  function makeFlushScenario(outsWanted) {
+  function makeFlushScenario() {
     const s = FLUSH_SUITS[Math.floor(Math.random() * 4)];
-    const ranks = PC.RANKS.slice().sort(() => Math.random() - 0.5);
+    const ranks = PC.shuffle(PC.RANKS);
     // 手里 2 张同花
     const hole = [r2c(PC.RANK_VALUE[ranks[0]], s), r2c(PC.RANK_VALUE[ranks[1]], s)];
     // 牌面 2 张同花 + 1 张杂色
     const board = [r2c(PC.RANK_VALUE[ranks[2]], s), r2c(PC.RANK_VALUE[ranks[3]], s)];
     const oSuit = FLUSH_SUITS.find(x => x !== s);
-    let k = 4;
+    const k = 4;
     board.push(r2c(PC.RANK_VALUE[ranks[k]], oSuit));
     // 校准 outs（应=9，配合顺子面可能更多）
     const info = PC.countOuts(hole, board);
@@ -102,7 +95,7 @@
       } while (!sc && guard++ < 60);
     }
     if (!sc) sc = makeFlushScenario(); // 最后兜底
-    // 转成转牌圈：加一张无害牌（不改变 outs 结构则接受）
+    // 转成转牌圈：加一张后，仍有可练习的听牌则接受
     if (turn && sc) {
       const used = new Set(sc.hole.concat(sc.board));
       const rest = PC.newDeck().filter(c => !used.has(c));
@@ -118,241 +111,121 @@
     return sc;
   }
 
-  function shuffleArr(a) {
-    return a.slice().sort(() => Math.random() - 0.5);
+  const titles = { outs:'数补牌', rule:'二四法则', odds:'底池赔率' };
+  const hints = {
+    outs:'分别数能成花、成顺的牌。既能成花又能成顺的只算一次。',
+    rule:'还看两张牌时，每张补牌约算 4%。只看一张时，每张约算 2%。',
+    odds:'跟注门槛等于跟注额除以跟注后的总底池。对手的下注和你的跟注都要计入。'
+  };
+
+  function alternatives(answer, step, max) {
+    const plausible = [1,-1,2,-2,3,-3].map(i => answer+i*step).filter(n => n>0 && n<=max);
+    return [answer, ...PC.shuffle(plausible).slice(0,3)];
   }
 
-  function buildQuestion() {
-    // 题型按 4:3:3 比例抽：数补牌 / 算胜率 / 赔率决策
+  // 只保存能重建这一题的牌、类型、下注条件和选项值，不序列化题解函数。
+  function generate() {
     const roll = Math.random();
-    let sc = genScenario(), guard = 0;
-    while ((!sc || !sc.outs || sc.outs < 2) && guard++ < 40) sc = genScenario();
-
-    if (roll < 0.4) {
-      // A. 数补牌
-      const correct = sc.outs;
-      const cand = new Set([correct, correct + 2, Math.max(2, correct - 2), correct + 4, correct + 6, Math.max(2, correct - 4)]);
-      let opts = shuffleArr([...cand].filter(v => v >= 2 && v <= 20)).slice(0, 4);
-      if (!opts.includes(correct)) opts[0] = correct;
-      return {
-        type: 'outs', ...sc,
-        prompt: '你的听牌有多少张补牌（outs）？只算听花/听顺，不算抽对补强。',
-        options: shuffleArr(opts).map(v => ({ label: `${v} 张`, value: v })),
-        answer: correct,
-        explain: q => `正确答案：${correct} 张。${q.info.parts.join('；') || ''}${q.info.improveOuts ? `（另有补强补牌 ${q.info.improveOuts} 张，但抽对不足以反超成牌，不计入。）` : ''}`
-      };
+    const { hole, board, turn, outs } = genScenario();
+    const per = turn ? 2 : 4;
+    const estimate = outs * per;
+    if (roll < .4) return { type:'outs', hole, board, values:alternatives(outs,2,20) };
+    if (roll < .7) return { type:'rule', hole, board, values:alternatives(estimate,2*per,80) };
+    const prices = [];
+    for (const pot of [10,20,30,40]) {
+      for (const bet of [3,5,8,10,15,20,30]) {
+        const need = bet / (pot + 2*bet);
+        if (Math.abs(need - estimate / 100) >= .06) prices.push({ pot, bet });
+      }
     }
+    return { type:'odds', hole, board, values:[true,false], ...prices[Math.floor(Math.random() * prices.length)] };
+  }
 
-    if (roll < 0.7) {
-      // B. 二四法则算胜率
-      const per = sc.turn ? 2 : 4;
-      const correct = Math.min(50, sc.outs * per);
-      const cand = new Set([correct, correct + per * 2, Math.max(4, correct - per * 2), correct + per * 4]);
-      let opts = shuffleArr([...cand].filter(v => v > 0 && v <= 60)).slice(0, 4);
-      if (!opts.includes(correct)) opts[0] = correct;
-      return {
-        type: 'rule', ...sc,
-        prompt: `${sc.turn ? '转牌圈（还剩 1 张牌）' : '翻牌圈（还剩 2 张牌）'}，用二四法则估算你的听牌胜率？（本牌面共 ${sc.outs} 张补牌）`,
-        options: shuffleArr(opts).map(v => ({ label: `约 ${v}%`, value: v })),
-        answer: correct,
-        explain: () => `二四法则：${sc.turn ? `转牌后 × 2% → ${sc.outs} × 2% = ${correct}%` : `翻牌后 × 4% → ${sc.outs} × 4% = ${correct}%`}。`
-      };
+  function key({ type, hole, board, values, pot, bet }) {
+    return { type, hole, board, values, pot, bet };
+  }
+
+  function question(input) {
+    if (!input) return null;
+    const { type, hole, board, values, pot, bet } = input;
+    if (!Object.hasOwn(titles,type) || !Array.isArray(hole) || hole.length !== 2 ||
+        !Array.isArray(board) || ![3,4].includes(board.length) ||
+        !hole.concat(board).every(c => PC.newDeck().includes(c)) ||
+        new Set(hole.concat(board)).size !== hole.length + board.length ||
+        !Array.isArray(values) || new Set(values).size !== values.length) return null;
+    const isOdds = type === 'odds';
+    if (isOdds && (![pot,bet].every(n => Number.isFinite(n) && n > 0) ||
+      ![true,false].every(v => values.includes(v)) || values.length !== 2)) return null;
+    if (!isOdds && (values.length !== 4 || !values.every(Number.isFinite))) return null;
+    const { outs, improveOuts, parts } = PC.countOuts(hole, board);
+    if (!outs) return null;
+    const turn = board.length === 4;
+    const per = turn ? 2 : 4;
+    const estimate = outs * per;
+    const topic = titles[type] + ' · ' + (turn ? '转牌圈' : '翻牌圈');
+    const table = { hole, board, street:turn ? '转牌圈' : '翻牌圈' };
+    let title, description, answer, label;
+    const theory = [`${parts.join('，')}。去重后共 ${outs} 张补牌。`];
+    if (type === 'outs') {
+      title = '能成花或成顺的补牌有几张？';
+      description = '只数下一张就能成花或成顺的牌，抽对补强单独算。';
+      if (improveOuts) theory.push(`另有 ${improveOuts} 张对子等补强牌，不计入这道题。`);
+      answer = outs;
+      label = n => `${n} 张`;
+    } else {
+      theory.push(`按二四法则粗估，${outs} × ${per}% = ${estimate}%。${!turn && outs > 10 ? '补牌多时这个估算偏高。' : ''}`);
+      if (type === 'rule') {
+        title = '用二四法则，估计命中概率？';
+        description = `共 ${outs} 张补牌，到河牌还能看 ${turn ? 1 : 2} 张牌。`;
+        answer = estimate;
+        label = n => `约 ${n}%`;
+      } else {
+        const finalPot = pot + 2 * bet;
+        const need = bet / finalPot;
+        title = `还需跟 ${bet} BB，赔率够吗？`;
+        description = `原底池 ${pot} BB，对手下注 ${bet} BB。假设跟注后无额外投入和抽水，只靠补牌取胜，用二四法则估算到河牌。`;
+        table.pot = pot + bet;
+        answer = estimate / 100 >= need;
+        label = call => call ? `跟注 ${bet} BB` : '弃牌';
+        theory.push(`跟注后共 ${finalPot} BB，所需胜率 ${bet} ÷ ${finalPot} ≈ ${(need*100).toFixed(1)}%。在本题假设下，粗估命中率${answer ? '达到' : '低于'}门槛。`);
+      }
+      theory.push('实战命中补牌后仍可能被反超，未命中也可能摊牌领先。');
     }
-
-    // C. 底池赔率决策
-    const per = sc.turn ? 2 : 4;
-    const equity = Math.min(50, sc.outs * per) / 100;
-    // 构造 bet/pot 使答案明确（所需胜率与 equity 差 6 个百分点以上）
-    let pot, bet, need, correctCall, tries = 0;
-    do {
-      pot = [10, 20, 30, 40][Math.floor(Math.random() * 4)];
-      bet = [3, 5, 8, 10, 15, 20, 30][Math.floor(Math.random() * 7)];
-      need = bet / (pot + 2 * bet);
-      correctCall = equity >= need;
-      tries++;
-    } while (Math.abs(equity - need) < 0.06 && tries < 40);
+    if (!values.includes(answer)) return null;
     return {
-      type: 'odds', ...sc, pot, bet,
-      prompt: `底池 ${pot}BB，对手下注 ${bet}BB。跟注所需胜率 = ${bet} ÷ ${pot + 2 * bet} ≈ ${Math.round(need * 100)}%。用二四法则估算后，应该跟注吗？`,
-      options: [
-        { label: `跟注（我的胜率足够）`, value: true },
-        { label: `弃牌（赔率不够）`, value: false }
-      ],
-      answer: correctCall,
-      explain: q => `补牌 ${q.outs} 张 → 胜率约 ${Math.round(equity * 100)}%，跟注所需 ${Math.round(need * 100)}%。${correctCall ? '胜率 ≥ 所需胜率，跟注是正 EV。' : '胜率 < 所需胜率，直接赔率不够，应弃牌（除非隐含赔率极好）。'}`
+      title, description, topic, table, limit:turn ? 15 : 30, hint:hints[type], theory, lib:'gto',
+      options: values.map(value => ({ value, label:label(value), score:value === answer ? 100 : 0 })),
+      detail: { ...key(input), title:titles[type], street:turn ? 'turn' : 'flop', outs, answer },
+      selection: chosen => ({ input:chosen?.value ?? null })
     };
   }
 
-  /* ---------- 流程 ---------- */
-  function renderHome() {
-    const stats = window.Store.stats();
-    $('#draws-home').innerHTML = `
-      <div class="panel">
-        <h2>听牌特训</h2>
-        <p class="sub">德扑最实用的基本功：数补牌 → 算胜率 → 对比底池赔率。题目由程序随机生成，无限供应。翻牌圈 30 秒、转牌圈 15 秒作答，超时按 0 分。</p>
-        <div class="quiz-stats">
-          <span class="stat-chip">已训练 ${stats.drawCount} 组</span>
-          ${stats.drawAvg !== null ? `<span class="stat-chip">平均分 ${stats.drawAvg}</span>` : ''}
-          ${stats.drawBest !== null ? `<span class="stat-chip">最佳 ${stats.drawBest}</span>` : ''}
-        </div>
-        <div class="filters">
-          <div class="filter-group">
-            <label>本组题数</label>
-            <select id="draws-count">
-              <option value="5">5 题（快速）</option>
-              <option value="10" selected>10 题（标准）</option>
-              <option value="20">20 题（强化）</option>
-            </select>
-          </div>
-          <button class="btn primary" id="draws-start">开始特训</button>
-        </div>
-        <div class="lib-tip" style="margin-top:14px">
-          <b>💡 二四法则</b>
-          <p>翻牌圈胜率 ≈ 补牌数 × 4%（还剩两张牌）；转牌圈胜率 ≈ 补牌数 × 2%（还剩一张牌）。
-          同花听牌 9 张、两端顺子 8 张、卡顺 4 张、花顺双抽 15 张——先把这几个背熟。</p>
-        </div>
-      </div>`;
-    $('#draws-start').addEventListener('click', () => startSession(Number($('#draws-count').value)));
+  function renderHome(options) {
+    if (flow.restore(options)) return;
+    $('#draws-home').innerHTML = `<div class="panel">
+      <h2>听牌特训</h2>
+      <p class="sub">随机练习数补牌、二四法则和底池赔率。可选择限时，翻牌圈 30 秒，转牌圈 15 秒。限时答对得 85 分，另有最多 15 分速度奖励，超时计 0 分。</p>
+      <div class="quiz-stats">${Practice.stats('draw')}</div>
+      <div class="filters">
+        <div class="filter-group"><label for="draws-count">本组题数</label>
+          <select id="draws-count"><option value="3">3 题</option><option value="5">5 题</option>
+            <option value="10" selected>10 题</option><option value="20">20 题</option></select></div>
+        ${Practice.timing('draws','翻牌 30 秒 / 转牌 15 秒')}
+        <button class="btn primary" id="draws-start">开始特训</button>
+      </div>
+      <div class="lib-tip"><b>二四法则</b>
+        <p>到河牌还看两张牌时，补牌数乘 4% 粗估命中率。只剩一张牌就乘 2%。补牌较多时误差会增大。</p>
+      </div>
+    </div>`;
+    $('#draws-start').onclick = () => startSession(Number($('#draws-count').value), $('#draws-timed').value === 'on');
   }
 
-  function startSession(count) {
-    session.questions = [];
-    for (let i = 0; i < count; i++) session.questions.push(buildQuestion());
-    session.idx = 0;
-    session.results = [];
-    session.qTotal = count;
-    $('#draws-home').classList.add('hidden');
-    $('#draws-session').classList.remove('hidden');
-    renderQuestion();
+  function startSession(count, timed) {
+    flow.start(Array.from({ length:count }, generate), { timed });
   }
-
-  function cardHtml(c) {
-    const d = PC.cardDisplay(c);
-    return `<span class="pcard ${d.color}"><span class="rank">${d.text[0]}</span><span class="suit">${d.text.slice(1)}</span></span>`;
-  }
-
-  function renderQuestion() {
-    const q = session.questions[session.idx];
-    session.answered = false;
-    const pct = Math.round((session.idx / session.qTotal) * 100);
-    const limit = q.turn ? 15 : 30;
-    session.deadline = Date.now() + limit * 1000;
-
-    $('#draws-session').innerHTML = `
-      <div class="panel">
-        <div class="q-head">
-          <span class="badge cat">${{ outs: '数补牌', rule: '算胜率', odds: '赔率决策' }[q.type]}</span>
-          <span class="badge ${q.turn ? 'd2' : 'd1'}">${q.turn ? '转牌圈' : '翻牌圈'}</span>
-          <span style="margin-left:auto;font-size:13px;color:var(--text-dim)">第 ${session.idx + 1} / ${session.qTotal} 题</span>
-        </div>
-        <div class="progress"><div style="width:${pct}%"></div></div>
-        <div class="draw-timer"><div class="draw-timer-bar" id="draw-timer-bar" style="width:100%"></div></div>
-        <div class="table-wrap" style="padding:18px">
-          <div class="board-area">
-            <div class="street-label">公共牌</div>
-            <div class="pcards">${q.board.map(cardHtml).join('')}</div>
-          </div>
-          <div class="seat hero">
-            <div class="who"><span class="name">🧑 你的手牌</span><span class="chips">${PC.handNotation(q.hole)}</span></div>
-            <div class="pcards" style="margin-top:8px">${q.hole.map(cardHtml).join('')}</div>
-          </div>
-        </div>
-        <p style="font-size:15px;font-weight:600;margin:14px 0 8px">${esc(q.prompt)}</p>
-        <div class="opt-list" id="opt-list">
-          ${q.options.map((o, i) => `<button class="opt" data-i="${i}">${'ABCD'[i]}. ${esc(o.label)}</button>`).join('')}
-        </div>
-        <div id="draws-feedback"></div>
-      </div>`;
-
-    document.querySelectorAll('#opt-list .opt').forEach(btn =>
-      btn.addEventListener('click', () => answer(q, q.options[Number(btn.dataset.i)].value)));
-
-    clearInterval(session.timer);
-    session.timer = setInterval(() => {
-      const remain = Math.max(0, session.deadline - Date.now());
-      const bar = $('#draw-timer-bar');
-      if (bar) {
-        bar.style.width = (remain / (limit * 1000) * 100) + '%';
-        bar.classList.toggle('low', remain < 5000);
-      }
-      if (remain <= 0) { clearInterval(session.timer); answer(q, undefined); }
-    }, 100);
-  }
-
-  function answer(q, value) {
-    if (session.answered) return;
-    session.answered = true;
-    clearInterval(session.timer);
-
-    const timedOut = value === undefined;
-    const ok = !timedOut && value === q.answer;
-    // 剩余时间奖励：答对时最多 +15
-    const remainBonus = ok ? Math.round(Math.max(0, session.deadline - Date.now()) / 1000 / (q.turn ? 15 : 30) * 15) : 0;
-    const score = ok ? Math.min(100, 85 + remainBonus) : 0;
-    session.results.push({ type: q.type, ok, timedOut, score, street: q.turn ? 'turn' : 'flop' });
-
-    document.querySelectorAll('#opt-list .opt').forEach((btn, i) => {
-      btn.disabled = true;
-      const v = q.options[i].value;
-      if (v === q.answer) btn.classList.add('correct');
-      else if (v === value) btn.classList.add('wrong');
-      else btn.classList.add('dim');
-    });
-
-    const lastOne = session.idx === session.qTotal - 1;
-    $('#draws-feedback').innerHTML = `
-      <div class="explain">
-        <div class="score-line">${timedOut ? '⏰ 超时未作答' : ok ? '✅ 回答正确' : '❌ 回答错误'}　本题得分：<b>${score}</b> / 100${ok && remainBonus ? `（含速度奖励 +${remainBonus}）` : ''}</div>
-        <p style="font-size:14px;margin-bottom:8px;">${esc(q.explain(q))}</p>
-        <div style="margin-top:10px">
-          <button class="btn lib-link" id="draws-lib">📖 复习「GTO 基础 · 数补牌」章节</button>
-        </div>
-        <div style="margin-top:12px;text-align:right">
-          <button class="btn primary" id="draws-next">${lastOne ? '查看本组成绩' : '下一题'}</button>
-        </div>
-      </div>`;
-    $('#draws-lib').addEventListener('click', () => {
-      clearInterval(session.timer);
-      window.Library.open('gto', { returnView: 'draws', returnLabel: '听牌特训' });
-    });
-    $('#draws-next').addEventListener('click', () => {
-      if (lastOne) finishSession(); else { session.idx++; renderQuestion(); }
-    });
-  }
-
-  function finishSession() {
-    const avg = Math.round(session.results.reduce((s, r) => s + r.score, 0) / session.results.length);
-    const good = session.results.filter(r => r.ok).length;
-    window.Store.add({
-      type: 'draw',
-      title: `听牌特训 ${session.qTotal} 题`,
-      avgScore: avg,
-      count: session.qTotal,
-      good,
-      details: session.results
-    });
-    $('#draws-session').innerHTML = `
-      <div class="panel" style="text-align:center">
-        <h2>本组特训完成</h2>
-        <p style="font-size:44px;font-weight:800;color:var(--green-dark);margin:14px 0 4px">${avg}</p>
-        <p style="color:var(--text-dim)">平均分（满分 100） · 答对 ${good}/${session.qTotal} 题</p>
-        <div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-          <button class="btn primary" id="draws-again">再来一组</button>
-          <button class="btn" id="draws-back">返回</button>
-          <button class="btn" id="draws-history">查看历史记录</button>
-        </div>
-      </div>`;
-    $('#draws-again').addEventListener('click', () => startSession(session.qTotal));
-    $('#draws-back').addEventListener('click', exitSession);
-    $('#draws-history').addEventListener('click', () => { exitSession(); window.App.switchView('history'); });
-  }
-
-  function exitSession() {
-    clearInterval(session.timer);
-    $('#draws-session').classList.add('hidden');
-    $('#draws-home').classList.remove('hidden');
-    renderHome();
-  }
-
-  window.Draws = { renderHome };
+  const flow = Practice.create({
+    view:'draws', type:'draw', name:'听牌特训', key, question,
+    repeat: (keys, timed) => startSession(keys.length, timed)
+  });
+  window.Draws = { renderHome, pause:flow.pause, resume:flow.resume };
 })();
