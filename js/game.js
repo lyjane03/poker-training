@@ -32,6 +32,7 @@
 
   function newState(handsTarget) {
     return {
+      sessionId:window.Evidence.newSession(), marks:new Set(),
       handsTarget, handsPlayed: 0, lineup: strategy.newLineup(),
       results: [],            // 每手结算
       log: [],                // 跨手滚动日志（HTML）
@@ -41,47 +42,44 @@
 
   /* ================= 首页 ================= */
   function renderHome() {
+    if (state) { resume(); return; }
     const s = window.Store.stats();
     $('#game-home').innerHTML = `
       <div class="club-welcome">
         <div>
-          <div class="club-eyebrow">自由练习 · 六人现金桌</div>
-          <h2>从一手牌开始练习</h2>
-          <p>小盲 0.5 / 大盲 1 BB · 每手起始筹码 100 BB<br>五名对手的牌风整场固定，庄家（按钮）逐手轮换。</p>
+          <div class="club-eyebrow">六人桌 · 无时限</div>
+          <h2>和五位对手打几手</h2>
+          <p>观察他们的牌风、位置和下注。拿不准时，收藏这次决定，结束后回到当时的牌桌重新选。</p>
+          <p>每手从 100 BB 开始，庄家逐手轮换。小盲 0.5 BB，大盲 1 BB。</p>
         </div>
-        <div class="club-decoration" aria-hidden="true">♠</div>
+        <div class="play-pair" aria-hidden="true">${window.TableView.card('As')}${window.TableView.card('Qh')}</div>
       </div>
-      <div class="panel club-settings">
-        <h2>新一场练习</h2>
-        <p class="sub">BB 是大盲注，也是本场使用的筹码单位。每手结束后可以回看自己的行动，并查看未弃牌对手的手牌。</p>
-        <div class="quiz-stats">
-          <span class="stat-chip">已完成对局 ${s.gameCount} 场</span>
-          ${s.gameAvg !== null ? `<span class="stat-chip">平均操作评分 ${s.gameAvg}</span>` : ''}
-        </div>
-        <div class="filters">
-          <div class="filter-group">
-            <label>本场手数</label>
-            <select id="game-hands">
-              <option value="3">3 手（快速）</option>
-              <option value="5" selected>5 手（标准）</option>
-              <option value="10">10 手（深度）</option>
-            </select>
-          </div>
-          <button class="btn primary" id="game-start">开始对局</button>
-        </div>
-        <div class="club-flow">
-          <div><b>1. 逐街打牌</b><p>观察位置、对手牌风和下注。</p></div>
-          <div><b>2. 看策略手记</b><p>回顾每次行动及其策略依据。</p></div>
-          <div><b>3. 总结复盘</b><p>在历史中找出反复出现的问题。</p></div>
-        </div>
-        <div class="lib-tip" style="margin-top:14px">
-          <b>💡 多人桌要点</b>
-          <p>位置越靠后开池范围越宽；多人底池里边缘牌价值下降，强牌价值上升。留意座位上的牌风。松被动跟注站爱跟注，松凶对手则更常主动加注。</p>
-        </div>
+      <div class="play-setup">
+        <label for="game-hands">本场手数</label>
+        <select id="game-hands">
+          <option value="3">3 手</option>
+          <option value="5">5 手</option>
+          <option value="10">10 手</option>
+        </select>
+        <button class="gold-btn" id="game-start">开始对局 →</button>
+        <p>${s.gameCount ? `已完成 ${s.gameCount} 场 · 平均操作评分 ${s.gameAvg} 分` : '每手结束后可看亮牌、行动日志和逐街点评。'}</p>
       </div>`;
     $('#game-start').addEventListener('click', () => {
       startMatch(Number($('#game-hands').value));
     });
+  }
+
+  function pause() {
+    if (!state) return;
+    state.paused = true;
+    clearTimeout(state.timer);
+    state.busy = false;
+  }
+
+  function resume() {
+    if (!state?.paused) return;
+    state.paused = false;
+    maybeAiAct();
   }
 
   /* ================= 对局控制 ================= */
@@ -383,8 +381,8 @@
     if (!seat || seat.isHero || seat.folded || seat.allIn) return;
     state.busy = true;
     render();
-    setTimeout(() => {
-      if (!state || state.handOver) return;
+    state.timer = setTimeout(() => {
+      if (!state || state.paused || state.handOver) return;
       state.busy = false;
       const [type, amount] = aiDecide(state.toAct);
       doAction(state.toAct, type, amount);
@@ -1002,7 +1000,7 @@
 
   /* ================= 手/场 结束 ================= */
   function finishHand(resultText, heroDelta) {
-    const reviews = state.heroActions.map(a => ({ ...reviewAction(a), action: a }));
+    const reviews = state.heroActions.map(a => ({ ...reviewAction(a), action: a, answered:true, timedOut:false, hintUsed:false }));
     if (state.keyDecision && !reviews[state.keyDecision.index].level) reviews[state.keyDecision.index].body += ' ' + state.keyDecision.clue;
     const scoreMap = { good: 100, mixed: 60, bad: 20 };
     const score = reviews.length
@@ -1031,178 +1029,147 @@
   }
 
   function finishMatch() {
-    const avgScore = Math.round(state.results.reduce((s, r) => s + r.score, 0) / state.results.length);
+    const score = Math.round(state.results.reduce((s, r) => s + r.score, 0) / state.results.length);
     const totalDelta = Math.round(state.results.reduce((s, r) => s + r.heroDelta, 0) * 10) / 10;
     const all = state.results.flatMap(r => r.reviews);
-    const goodN = all.filter(r => r.grade === 'good').length;
-    const badN = all.filter(r => r.grade === 'bad').length;
-
-    window.Store.add({
-      type: 'game',
-      title: `6-max 实战 ${state.handsTarget} 手`,
-      score: avgScore,
-      hands: state.results.length,
-      totalDelta, goodActions: goodN, badActions: badN,
+    const goodActions = all.filter(r => r.grade === 'good').length;
+    const badActions = all.filter(r => r.grade === 'bad').length;
+    const saved = window.Evidence.commit({
+      sessionId: state.sessionId, type:'game', timed:false,
+      title: `6-max 实战 ${state.handsTarget} 手`, score,
+      hands: state.results.length, totalDelta, goodActions, badActions,
       details: state.results
     });
-
+    // 仅在记录落盘后保存定位信息，避免未完成或存储失败留下无效收藏。
+    const refs = [...state.marks].map(key => {
+      const [index, decision] = key.split('/').map(Number);
+      return {sessionId:state.sessionId, index, decision};
+    });
+    const complete = saved && refs.every(ref => window.Evidence.setFavorite(ref, true));
+    const message = !saved ? '本场尚未保存。请检查存储空间或权限后重试。'
+      : !complete ? '本场已保存，部分收藏未能保存。'
+      : refs.length ? `已收藏 ${refs.length} 个决定，可在复盘中独立重答。` : '已保存到复盘。';
     $('#game-table').innerHTML = `
-      <div class="panel" style="text-align:center">
+      <div class="play-summary">
+        <b class="accent">六人桌 · ${state.handsPlayed} 手</b>
         <h2>本场对局结束</h2>
-        <p style="font-size:44px;font-weight:800;color:var(--green-dark);margin:14px 0 4px">${avgScore}</p>
-        <p style="color:var(--text-dim)">操作平均评分 · 总盈亏 ${totalDelta >= 0 ? '+' : ''}${fmt(totalDelta)}BB · 优秀操作 ${goodN} 次 / 明显失误 ${badN} 次</p>
-        <p style="font-size:13px;color:var(--text-dim);margin-top:6px">${badN > goodN ? '提示：失误偏多，建议先去题库训练巩固对应主题。' : '决策质量不错，可尝试增加手数挑战更长 session。'}</p>
-        <div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-          <button class="btn primary" id="gm-again">再来一场</button>
-          <button class="btn" id="gm-home">返回设置</button>
-          <button class="btn" id="gm-history">查看复盘记录</button>
+        <p>操作平均评分 ${score} 分 · 总盈亏 ${delta(totalDelta)} · 优秀操作 ${goodActions} 次 · 明显失误 ${badActions} 次</p>
+        <ol>${state.results.map((hand,i)=>`<li><b>第 ${i+1} 手 · ${esc(hand.heroHand)}</b>
+          <span>${esc(hand.heroPos)} · ${hand.reviews.length} 个决定</span>
+          <span>${hand.score} 分</span><b>${delta(hand.heroDelta)}</b></li>`).join('')}</ol>
+        <p role="status">${message}</p>
+        <div class="play-summary-buttons">
+          ${!complete ? '<button class="gold-btn" id="gm-retry">重试保存</button>' : ''}
+          <button class="gold-btn" id="gm-history">查看复盘记录</button>
+          ${complete && refs.length ? '<button class="gold-link" id="gm-marked">查看收藏</button>' : ''}
+          <button class="gold-link" id="gm-home">返回设置</button>
+          <button class="gold-link" id="gm-again">再来一场</button>
         </div>
       </div>`;
-    $('#gm-again').addEventListener('click', () => startMatch(state.handsTarget));
-    $('#gm-home').addEventListener('click', exitMatch);
-    $('#gm-history').addEventListener('click', () => { exitMatch(); window.App.switchView('history'); });
+    const canLeave = () => complete || confirm('本场记录或收藏尚未完整保存，仍要离开吗？');
+    if (!complete) $('#gm-retry').addEventListener('click', finishMatch);
+    $('#gm-again').addEventListener('click', () => { if (canLeave()) startMatch(state.handsTarget); });
+    $('#gm-home').addEventListener('click', () => { if (canLeave()) exitMatch(); });
+    $('#gm-history').addEventListener('click', () => { if (canLeave()) { exitMatch(); window.App.switchView('history'); } });
+    if (complete && refs.length) $('#gm-marked').addEventListener('click', () => {
+      exitMatch();
+      window.App.switchView('history', {favorites:true});
+    });
   }
 
   function exitMatch() {
+    state = null;
     $('#game-table').classList.add('hidden');
+    $('#game-table').innerHTML = '';
     $('#game-home').classList.remove('hidden');
     renderHome();
   }
 
-  /* ================= 渲染 ================= */
-  function cardHtml(c, dealt) {
-    const d = PC.cardDisplay(c);
-    return `<span class="pcard ${d.color}${dealt ? ' dealt' : ''}"><span class="rank">${d.text[0]}</span><span class="suit">${d.text.slice(1)}</span></span>`;
-  }
-  function backCard() {
-    return `<span class="pcard back"><span class="rank">?</span></span>`;
-  }
   function fmt(n) { return Number.isInteger(n) ? String(n) : n.toFixed(1); }
+  function delta(n) { return (n >= 0 ? '+' : '') + fmt(n) + ' BB'; }
 
   function potTotal() {
     return state.seats.reduce((sum, s) => sum + s.invested, 0);
   }
 
-  // 翻牌后给玩家的决策辅助
-  function oddsHint(choices) {
-    if (state.board.length < 3) return '';
-    const toCall = toCallOf(0);
-    if (toCall <= 0) return '';
-    const price = choices.callCost;
-    if (price < toCall) return `<div class="odds-hint">💡 还差 ${fmt(toCall)}BB，但后手只能跟注 ${fmt(price)}BB（全下）。可能存在边池，可争夺金额需另算。</div>`;
-    const pot = potTotal();
-    const need = price / (pot + price);
-    const outs = PC.countOuts(state.seats[0].hole, state.board);
-    const outsTxt = outs && outs.outs > 0
-      ? ` · 你的听牌补牌约 ${outs.outs} 张（${outs.parts.join('，')}）`
-      : '';
-    return `<div class="odds-hint">💡 底池赔率：跟注 ${fmt(price)}BB 赢 ${fmt(pot + price)}BB，所需胜率约 ${Math.round(need * 100)}%${outsTxt}</div>`;
+  // 白名单投影。结算时只从 reveal 读取已公开的对手手牌。
+  function tableFelt(showdown = false) {
+    return window.TableView.render({
+      dealer:state.dealerIdx, actor:showdown ? null : state.toAct,
+      hole:state.seats[0].hole, board:state.board, pot:potTotal(),
+      street:showdown ? '已结束' : STREET_CN[state.street], log:state.handLog,
+      seats:state.seats.map(s => ({
+        idx:s.idx, name:s.name, position:shortPos(s.idx),
+        styleName:s.style ? strategy.profiles[s.style].name : '',
+        folded:s.folded, allIn:!showdown && s.allIn, stack:s.stack, bet:showdown ? 0 : s.bet,
+        action:showdown ? state.reveal[s.idx]?.categoryName : s.lastAction || (s.allIn ? '' : '待行动'),
+        hole:showdown ? state.reveal[s.idx]?.hole : undefined
+      }))
+    });
   }
 
-  function seatCardHtml(s) {
-    if (!s.hole) return '';
-    if (s.folded) return `<span style="opacity:.5;font-size:12px">已弃牌</span>`;
-    if (s.isHero || state.handOver) {
-      const made = state.board.length >= 3 ? PC.evaluate7(s.hole.concat(state.board)).categoryName : '';
-      return `${s.hole.map(c => cardHtml(c)).join('')}
-        <span class="seat-notation">${PC.handNotation(s.hole)}${made && state.handOver ? ' · ' + made : ''}</span>`;
-    }
-    return backCard() + backCard();
+  function markButton(i, live) {
+    const selected = state.marks?.has(`${state.handsPlayed - 1}/${i}`) || false;
+    const title = live ? '收藏这个决定' : `第 ${i+1} 个 · ${STREET_CN[state.heroActions[i].street]}`;
+    return `<button type="button" class="gold-link play-mark" ${live ? 'id="play-mark"' : ''} data-play-mark="${i}" aria-pressed="${selected}">${title}</button>`;
   }
 
-  // 固定物理座位；只让 BTN / SB / BB 等相对位置随庄家轮换。
-  function tableFelt(dealt = [], showdown = false) {
-    return `<div class="seats-grid club-felt">
-      <div class="board-area">
-        <div class="street-label">${showdown ? '最终底池' : '当前底池'}</div>
-        <div class="pot">${fmt(potTotal())} BB</div>
-        <div class="street-label">公共牌${state.street !== 'preflop' ? ' · ' + STREET_CN[state.street] : ''}</div>
-        <div class="pcards">${state.board.length
-          ? state.board.map((c, i) => cardHtml(c, dealt.includes(i))).join('')
-          : '<span class="board-empty">尚未发出</span>'}</div>
-      </div>
-      ${state.seats.map(s => {
-        const idx = s.idx;
-        const reveal = showdown ? state.reveal[idx] : null;
-        const isToAct = !showdown && idx === state.toAct && !state.handOver;
-        const cards = !showdown ? seatCardHtml(s) : s.folded ? '<span>已弃牌</span>' : reveal
-          ? `${reveal.hole.map(c => cardHtml(c)).join('')}<span class="seat-notation">${reveal.notation}${reveal.categoryName ? ' · ' + reveal.categoryName : ''}</span>` : '';
-        return `<div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${isToAct ? 'to-act' : ''}" data-seat="${idx}" data-position="${shortPos(idx)}">
-          <div class="seat-pos"><strong>${shortPos(idx)}</strong>${idx === state.dealerIdx ? '<span class="dealer-marker" aria-label="庄家">D</span>' : ''}${isToAct ? '<span class="turn-marker">行动中</span>' : ''}</div>
-          <div class="who"><span class="name">${esc(s.name)}</span><span class="chips">${fmt(s.stack)} BB</span></div>
-          ${s.style ? `<div class="seat-style">${esc(strategy.profiles[s.style].name)}</div>` : ''}
-          ${!showdown ? `<div class="last-action">${s.folded ? '已弃牌' : s.allIn ? '全下' : esc(s.lastAction || '待行动')}${s.bet > 0 ? ` · 本街 ${fmt(s.bet)} BB` : ''}</div>` : ''}
-          <div class="pcards">${cards}</div>
-        </div>`;
-      }).join('')}
-    </div>`;
+  function bindMarks() {
+    document.querySelectorAll('#game-table [data-play-mark]').forEach(btn=>{
+      btn.addEventListener('click', () => {
+        const key = `${state.handsPlayed - 1}/${btn.dataset.playMark}`;
+        if (state.marks.has(key)) state.marks.delete(key);
+        else state.marks.add(key);
+        btn.setAttribute('aria-pressed', String(state.marks.has(key)));
+      });
+    });
   }
 
   function render() {
     if (!state || state.handOver) return;
-    const hero = state.seats[0];
-    const toCall = toCallOf(0);
+    const hero = state.seats[0], actor = state.seats[state.toAct];
     const myTurn = state.toAct === 0 && !state.busy && !hero.folded && !hero.allIn;
-    const choices = myTurn ? heroChoices() : null;
-    const raise = choices && choices.legal.raise;
-    const dealt = state.dealtIdx || [];
-    state.dealtIdx = null;
+    const choices = myTurn && heroChoices();
+    const progress = `第 ${state.handsPlayed} / ${state.handsTarget} 手 · ${STREET_CN[state.street]}`;
+    const ctx = myTurn && { ...choices, street:state.street, toCall:toCallOf(0), bet:hero.bet, stack:hero.stack };
+    const info = myTurn ? window.Coaching.priceText(ctx) :
+      hero.folded ? '你已弃牌，等待本手结束。' : hero.allIn ? '你已全下，等待本手结束。' : '轮到你时会显示可选操作。';
+    const panel = window.TableView.panel({
+      eyebrow:progress,
+      title:myTurn ? '轮到你了，怎么打？' : `${actor.name} · ${shortPos(actor.idx)} 行动中`,
+      description:info,
+      bodyHtml:myTurn ? window.Coaching.controls(ctx, true) : '',
+      footerHtml:myTurn ? `${markButton(state.heroActions.length, true)}<span>数字键选择</span>` : ''
+    });
+    $('#game-table').innerHTML = `<div class="club-table play-live">${window.TableView.layout(tableFelt(),panel)}</div>`;
+    if (!myTurn) return;
 
-    $('#game-table').innerHTML = `
-      <div class="table-wrap club-table">
-        <div class="table-info">
-          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · <strong>${STREET_CN[state.street]}</strong></span>
-          <span>你在 ${positionName(0)}</span>
-        </div>
-        ${tableFelt(dealt)}
-        ${myTurn ? oddsHint(choices) : ''}
-        <div class="action-bar">
-          ${myTurn ? `
-            <div class="action-buttons">${toCall > 0
-              ? `<button class="btn primary" data-act="call">跟注 ${fmt(choices.callCost)}BB${choices.callCost === hero.stack ? '（全下）' : ''}</button>
-                 ${raise ? '<button class="btn" data-act="raise">加注</button>' : ''}
-                 <button class="btn danger" data-act="fold">弃牌</button>`
-              : `<button class="btn primary" data-act="check">过牌</button>
-                 ${raise ? '<button class="btn" data-act="raise">下注</button>' : ''}`}</div>
-            ${raise ? `<div class="raise-panel">
-              <div class="size-chips">
-                <button class="chip" data-size="0.5">½ 池</button>
-                <button class="chip" data-size="0.66">⅔ 池</button>
-                <button class="chip" data-size="1">满池</button>
-                <button class="chip" data-size="1.5">1.5 倍池</button>
-              </div>
-              <span class="raise-box">
-                追加投入 <input type="number" id="raise-amt" step="0.5" min="0" max="${raise.max}"
-                  value="${raise.suggested}"> BB
-              </span>
-            </div>` : ''}`
-          : `<span style="font-size:13px;opacity:.85">${state.busy ? `${esc(state.seats[state.toAct]?.name || '')} 思考中…` : hero.folded ? '你已弃牌，等待本手结束…' : '等待行动…'}</span>`}
-        </div>
-      </div>
-      <div class="log-box">${state.log.slice(-40).join('')}</div>`;
-
-    if (myTurn) {
-      document.querySelectorAll('.size-chips .chip').forEach(btn => {
+    bindMarks();
+    const input = $('#raise-amt');
+    if (choices.legal.raise) {
+      const update = () => window.Coaching.updateAmount(ctx, input, $('#play-total'));
+      input.addEventListener('input', update);
+      document.querySelectorAll('#game-table .size-chips .chip').forEach(btn => {
         btn.addEventListener('click', () => {
-          const amt = raise.presets[SIZE_PRESETS.indexOf(Number(btn.dataset.size))];
-          $('#raise-amt').value = String(amt);
-        });
-      });
-      document.querySelectorAll('.action-bar [data-act]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const act = btn.dataset.act;
-          if (act === 'raise') {
-            const amt = Number($('#raise-amt').value);
-            if (!amt || amt <= 0) { alert('请输入有效的下注/加注额度。'); return; }
-            if (amt <= raise.minExclusive) { alert('加注的追加投入必须大于当前跟注额。'); return; }
-            if (amt > raise.max) { alert('追加投入不能超过你的后手筹码。'); return; }
-            doAction(0, 'raise', amt);
-          } else {
-            doAction(0, act);
-          }
+          input.value = String(choices.legal.raise.presets[SIZE_PRESETS.indexOf(Number(btn.dataset.size))]);
+          update();
         });
       });
     }
+    let submitted = false;
+    document.querySelectorAll('#game-table .action-bar [data-act]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (submitted || state.paused || state.busy || state.handOver || state.toAct !== 0) return;
+        const type = btn.dataset.act;
+        const paid = type === 'raise' ? Number(input.value) : undefined;
+        if (!normalizeCandidate(ctx, {type, paid})) {
+          $('#play-error').textContent = `追加额需大于 ${money(ctx.toCall)}，最多 ${money(ctx.stack)}。`;
+          return;
+        }
+        submitted = true;
+        doAction(0, type, paid);
+      });
+    });
   }
 
   function suggestRaise() {
@@ -1215,33 +1182,45 @@
   function renderShowdown(resultText, heroDelta, reviews, score) {
     const lastHand = state.handsPlayed >= state.handsTarget;
     $('#game-table').innerHTML = `
-      <div class="panel coaching-reading">
-        <div class="coach-eyebrow">策略手记 · 第 ${state.handsPlayed}/${state.handsTarget} 手</div>
-        <h2>本手操作点评（${score}/100）</h2>
-        <p class="coach-overview">你在 ${esc(positionName(0))} · 本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)} BB <button type="button" class="btn coach-reveal-link" id="hand-reveal-link">查看牌桌与亮牌 ↓</button></p>
-        ${window.Coaching.renderHand(reviews)}
-        <div class="coaching-controls">
-          <button class="btn" id="hand-log-toggle">查看完整行动日志</button>
-          <button class="btn primary" id="hand-next">${lastHand ? '查看本场总结' : '下一手'}</button>
+      <div class="tv-layout play-finish">
+        <div class="tv-panel coaching-reading">
+          <div class="tv-eyebrow">策略手记 · 第 ${state.handsPlayed}/${state.handsTarget} 手</div>
+          <h2>本手操作点评（${score}/100）</h2>
+          <p class="coach-overview">你在 ${esc(positionName(0))} · 本手盈亏 ${delta(heroDelta)}
+            <button type="button" class="gold-link" id="hand-reveal-link">查看牌桌与亮牌</button></p>
+          ${window.Coaching.renderHand(reviews)}
+          <div class="coaching-controls">
+            <button class="gold-link" id="hand-log-toggle" aria-expanded="false">查看完整行动日志</button>
+            <button class="gold-btn" id="hand-next">${lastHand ? '查看本场总结' : '下一手'}</button>
+          </div>
+          <div class="log-box hidden" id="hand-log">${state.handLog.map(l => `<div>${esc(l)}</div>`).join('')}</div>
+          ${reviews.length ? `<div class="play-marks"><p>收藏决定 · 查看本场总结后保存</p>${reviews.map((_,i)=>markButton(i,false)).join('')}</div>` : ''}
         </div>
-        <div class="log-box hidden" id="hand-log" style="margin-top:12px">${state.handLog.map(l => `<div>${esc(l)}</div>`).join('')}</div>
-      </div>
-      <div class="table-wrap club-table" id="hand-reveal">
-        <div class="table-info">
-          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · 已结束</span>
-          <span>本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)} BB</span>
+        <div class="tv-table club-table" id="hand-reveal" tabindex="-1">
+          ${tableFelt(true)}
+          <p class="club-result">${esc(resultText)} · 筹码已结算</p>
+          <button class="gold-link" id="hand-notes">返回本手点评 ↑</button>
         </div>
-        <p class="club-result">${esc(resultText)}</p>
-        ${tableFelt([], true)}
       </div>`;
-
-    window.Coaching.bind($('#game-table'), [{reviews}], { returnView: 'game', returnLabel: '自由练习' });
-    // 实际下注按钮可能在窄屏下方，结算应把用户带回首屏策略手记。
+    bindMarks();
+    window.Coaching.bind($('#game-table'), [{reviews}], { returnView: 'game', returnLabel: '六人实战' });
     window.scrollTo?.(0, 0);
-    $('#hand-reveal-link').addEventListener('click', () => $('#hand-reveal').scrollIntoView({block:'start'}));
-    $('#hand-log-toggle').addEventListener('click', () => $('#hand-log').classList.toggle('hidden'));
-    $('#hand-next').addEventListener('click', () => { lastHand ? finishMatch() : startHand(); window.scrollTo?.(0, 0); });
+    $('#hand-reveal-link').addEventListener('click', () => {
+      $('#hand-reveal').focus({preventScroll:true});
+      $('#hand-reveal').scrollIntoView({block:'start'});
+    });
+    $('#hand-notes').addEventListener('click', () => $('#hand-reveal-link').focus());
+    $('#hand-log-toggle').addEventListener('click', () => {
+      const hidden = $('#hand-log').classList.toggle('hidden');
+      $('#hand-log-toggle').setAttribute('aria-expanded',String(!hidden));
+      $('#hand-log-toggle').textContent = hidden ? '查看完整行动日志' : '收起完整行动日志';
+    });
+    $('#hand-next').addEventListener('click', () => {
+      $('#game-table').onclick = null;
+      lastHand ? finishMatch() : startHand();
+      window.scrollTo?.(0, 0);
+    });
   }
 
-  window.Game = { renderHome, decisionContext, reviewDecision, handVerdict, estimateRange };
+  window.Game = { renderHome, pause, resume, decisionContext, reviewDecision, handVerdict, estimateRange };
 })();
