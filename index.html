@@ -4,40 +4,59 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light">
-  <title>德州扑克策略训练器</title>
+  <title>德扑训练室</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/table.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-icon">♠</span>
-        <div>
-          <h1>德州扑克策略训练器</h1>
-          <p class="tagline">从业余到进阶 · 理论 + 实战 + 复盘</p>
-        </div>
-      </div>
-      <nav class="tabs">
-        <button class="tab" data-view="library">📖 知识库</button>
-        <button class="tab active" data-view="quiz">📚 题库训练</button>
-        <button class="tab" data-view="draws">🎯 听牌特训</button>
-        <button class="tab" data-view="drill">⚡ 场景特训</button>
-        <button class="tab" data-view="range">📐 范围训练</button>
-        <button class="tab" data-view="game">🎮 自由练习</button>
-        <button class="tab" data-view="equity">🧮 胜率计算器</button>
-        <button class="tab" data-view="history">🗂 历史复盘</button>
+      <button class="brand" data-open="practice" aria-label="返回练习首页">
+        <span class="brand-icon" aria-hidden="true">♠</span><span>德扑训练室</span>
+      </button>
+      <nav class="tabs" aria-label="主导航">
+        <button class="tab" data-view="practice">练习</button>
+        <button class="tab" data-view="game">实战</button>
+        <button class="tab" data-view="history">复盘</button>
+        <button class="tab" data-view="tools">工具</button>
       </nav>
+      <div class="nav-end">
+        <button id="return-session" hidden>返回练习</button>
+        <button id="show-demo">位置示范</button>
+      </div>
     </div>
   </header>
-
+  <div id="warning" role="alert" hidden><span></span><button aria-label="关闭提示">×</button></div>
   <main id="app">
+    <section id="view-practice" class="view">
+      <div id="daily"></div>
+      <div class="choices">
+        <div class="choice-title"><h2>自己选练习</h2><button data-open="quiz" class="gold-link">自定题组</button></div>
+        <div class="choice-list">
+          <button data-open="quiz"><i class="mini-pair" aria-hidden="true">♥</i><span>起手牌与位置<small>策略题库 · 选哪手牌入池？</small></span></button>
+          <button data-open="draws"><i class="mini-pair back" aria-hidden="true">?</i><span>听牌与赔率<small>跟注划算吗？</small></span></button>
+          <button data-open="drill"><i class="token" aria-hidden="true"></i><span>翻牌后决策<small>场景特训 · 过牌还是下注？</small></span></button>
+          <button data-open="range"><i class="grid-icon" aria-hidden="true"></i><span>对手与范围<small>范围测验 · 他可能拿什么牌？</small></span></button>
+        </div>
+      </div>
+    </section>
+    <section id="view-contrast" class="view"></section>
+    <section id="view-tools" class="view">
+      <div class="choices"><h2>训练工具</h2>
+        <div class="choice-list">
+          <button data-open="library"><i class="mini-pair back" aria-hidden="true">?</i><span>知识库<small>查术语、策略与例题</small></span></button>
+          <button data-open="range"><i class="grid-icon" aria-hidden="true"></i><span>范围速查<small>按位置和行动查起手牌</small></span></button>
+          <button data-open="equity"><i class="token" aria-hidden="true"></i><span>胜率计算器<small>模拟对手手牌或范围</small></span></button>
+        </div>
+      </div>
+    </section>
     <!-- 知识库视图 -->
     <section id="view-library" class="view">
       <div id="library-panel"></div>
     </section>
 
     <!-- 题库训练视图 -->
-    <section id="view-quiz" class="view active">
+    <section id="view-quiz" class="view">
       <div id="quiz-home"></div>
       <div id="quiz-session" class="hidden"></div>
     </section>
@@ -81,6 +100,8 @@
   <script src="js/questions.js"></script>
   <script src="js/library-data.js"></script>
   <script src="js/store.js"></script>
+  <script src="js/evidence.js"></script>
+  <script src="js/table.js"></script>
   <script src="js/quiz.js"></script>
   <script src="js/draws.js"></script>
   <script src="js/drill.js"></script>
