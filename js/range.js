@@ -1,342 +1,295 @@
-/* =========================================================
- * range.js — 范围训练（范围速查 + 范围测验）
- * 速查：选位置 × 行动 → 标准范围矩阵 + 组合统计 + 策略解读
- * 测验：随机出题（位置×行动），在矩阵上圈出对手范围，
- *       提交后逐格对比标准答案，按组合数计算 F1 评分并存档
- * ========================================================= */
+/* 范围测验和速查共用基线，分别从练习、工具进入。 */
 (function () {
   'use strict';
-
-  const PC = window.PokerCore;
-  const RC = window.RangeCore;
+  const { RangeCore: RC, PokerCore: PC, Evidence, Store } = window;
   const $ = sel => document.querySelector(sel);
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const posName = { UTG: '枪口位', MP: '中位', CO: '关煞位', BTN: '按钮位', SB: '小盲位', BB: '大盲位' };
+  const actionName = key => RC.ACTIONS.find(a => a.key === key).label;
+  const label = q => `${posName[q.posKey]} ${q.posKey} · ${actionName(q.actionKey)}`;
+  const matrix = Array.from({ length: 169 }, (_, i) => RC.matrixKey(Math.floor(i / 13), i % 13));
+  const lookup = { posKey: 'CO', actionKey: 'open' };
+  let quiz, summary, since, mode, size = 10;
 
-  const POS_CN = { UTG: '枪口位 UTG', MP: '中位 MP', CO: '关煞位 CO', BTN: '按钮位 BTN', SB: '小盲位 SB', BB: '大盲位 BB' };
+  // 只覆盖正常六人桌的翻牌前行动，排除范围表按行动兜底时产生的不可能情境。
+  function unavailable(pos, act) {
+    if (pos === 'UTG' && ['call', '3bet'].includes(act)) return '枪口位第一个行动，前面没有人开池。';
+    if (pos === 'BB' && ['open', 'call3bet'].includes(act)) return '大盲前面如果全部弃牌，牌局就结束了，大盲没有率先开池的机会。';
+    return '';
+  }
+  function scenario(posKey, actionKey) {
+    if (!RC.POSITIONS.includes(posKey) || !RC.ACTIONS.some(a => a.key === actionKey) ||
+        unavailable(posKey, actionKey)) return null;
+    const rangeKey = RC.lookupRange(posKey, actionKey);
+    return rangeKey && { posKey, actionKey, rangeKey };
+  }
+  const pool = RC.POSITIONS.flatMap(p => RC.ACTIONS.map(a => scenario(p, a.key))).filter(Boolean);
+  const reference = q => RC.parseRangeClasses(RC.RANGES[q.rangeKey].expr);
 
-  /* ---------- 状态 ---------- */
-  const state = {
-    mode: 'lookup',          // 'lookup' | 'quiz'
-    // 速查
-    lookupPos: 'CO', lookupAction: 'open',
-    // 测验
-    quizSize: 10, quizRound: 0, quizResults: [],
-    quizCurrent: null,       // { posKey, actionKey, rangeKey, targetSet }
-    quizSelected: new Set(),
-    quizAnswered: false
-  };
-
-  /* ---------- 矩阵渲染（通用） ---------- */
-  function matrixHtml(set, opts) {
-    // opts: { interactive, answerSet, graded }
-    const o = opts || {};
-    let html = '';
-    for (let row = 0; row < 13; row++) {
-      for (let col = 0; col < 13; col++) {
-        const key = RC.matrixKey(row, col);
-        const kind = row === col ? 'pair' : col > row ? 'suited' : 'offsuit';
-        let cls = `rg-cell ${kind}`;
-        if (o.graded) {
-          const mine = set.has(key);
-          const ans = o.answerSet.has(key);
-          if (mine && ans) cls += ' hit';        // 选对
-          else if (mine && !ans) cls += ' extra'; // 多选
-          else if (!mine && ans) cls += ' miss';  // 漏选
-        } else if (set.has(key)) {
-          cls += ' on';
-        }
-        html += `<button type="button" class="${cls}" data-key="${key}" ${o.interactive ? '' : 'disabled'}>${key}</button>`;
-      }
+  function explain(q) {
+    const { expr, note } = RC.RANGES[q.rangeKey];
+    // 比例统一按表达式的实际组合数计算，避免引用旧表中手填的近似值。
+    let description = note.replace(/[，。]约 \d+%。$/, '。');
+    if (q.posKey === 'SB' && q.actionKey === 'call') {
+      description = '小盲没有独立的平跟表。这里借用有位置的平跟范围作练习，小盲翻牌后先行动，实际平跟需格外谨慎。';
     }
-    return html;
+    if (q.posKey === 'SB' && q.actionKey === '3bet') {
+      description = '小盲与大盲共用这张反加表。观察价值牌和带阻断效果的小同花 A，实战还要考虑身后的大盲。';
+    }
+    return `<div class="rg-note"><strong>${label(q)}</strong><p>${description}</p><code>${expr}</code></div>`;
   }
 
-  function legendHtml() {
-    return `
-      <div class="range-matrix-legend">
-        <span><i class="rg-swatch pair"></i>对子</span>
-        <span><i class="rg-swatch suited"></i>同花</span>
-        <span><i class="rg-swatch offsuit"></i>杂色</span>
-        <span class="range-stats" id="range-stats-live"></span>
+  function stats(keys) {
+    const s = RC.rangeStats(new Set(keys));
+    return `${s.classes} 类手牌 · ${s.combos} 组合 · ${s.pct.toFixed(1)}%`;
+  }
+
+  function matrixHtml(keys, id, answer) {
+    const selected = new Set(keys);
+    const interactive = id === 'quiz-matrix' && !answer;
+    const cells = matrix.map(key => {
+      const kind = key.length === 2 ? 'pair' : key.endsWith('s') ? 'suited' : 'offsuit';
+      const mine = selected.has(key);
+      const cls = answer ? (mine ? answer.has(key) ? 'hit' : 'extra' : answer.has(key) ? 'miss' : '') : mine ? 'on' : '';
+      const status = { hit: '选对', extra: '多选', miss: '漏选', on: '在范围内' }[cls];
+      return `<button class="rg-cell ${kind} ${cls}" data-key="${key}"
+        ${interactive ? `aria-pressed="${mine}"` : `disabled aria-label="${key} ${status || '范围外'}"`}>${key}</button>`;
+    }).join('');
+    return `<div class="rg-board">
+      <div class="range-matrix-wrap" tabindex="0" role="region" aria-label="起手牌矩阵，可左右滑动">
+        <div class="range-matrix" id="${id}">${cells}</div>
+      </div>
+      <div class="rg-legend">${answer
+        ? '<span>✓ 选对</span><span>＋ 多选</span><span>− 漏选</span>'
+        : '<span>对子 AA</span><span>同花 AKs</span><span>杂色 AKo</span>'}</div>
       </div>`;
   }
 
-  function statsText(set) {
-    const s = RC.rangeStats(set);
-    return s.combos ? `共 ${s.classes} 类手牌 · ${s.combos} 组合 · 占全部起手牌 ${s.pct.toFixed(1)}%` : '空范围';
-  }
-
-  /* ================= 速查模式 ================= */
-  function renderLookup(container) {
-    const actBtns = RC.ACTIONS.map(a =>
-      `<button class="chip ${state.lookupAction === a.key ? 'chip-on' : ''}" data-lact="${a.key}">${a.label}</button>`).join('');
-    const posBtns = RC.POSITIONS.map(p =>
-      `<button class="chip ${state.lookupPos === p ? 'chip-on' : ''}" data-lpos="${p}">${p}</button>`).join('');
-
-    const rangeKey = RC.lookupRange(state.lookupPos, state.lookupAction);
-    const entry = rangeKey ? RC.RANGES[rangeKey] : null;
-    const set = entry ? RC.parseRangeClasses(entry.expr) : new Set();
-
-    container.innerHTML = `
-      <div class="panel">
-        <h2>范围速查</h2>
-        <p class="sub">选定对手的位置与行动，立即查看标准基线范围。实战复盘时用它来校准「他应该有什么牌」。</p>
-        <div class="filters" style="margin-bottom:6px">
-          <div class="filter-group">
-            <label>对手位置</label>
-            <div class="size-chips-lookup">${posBtns}</div>
-          </div>
-          <div class="filter-group">
-            <label>对手行动</label>
-            <div class="size-chips-lookup">${actBtns}</div>
-          </div>
+  function showLookup() {
+    const { posKey, actionKey } = lookup;
+    const q = scenario(posKey, actionKey);
+    const keys = q && reference(q);
+    // 查到当前题的参考表时保留辅助证据，不能算作独立完成。
+    const draft = Evidence.loadDraft();
+    if (q && draft && validDraft(draft) && !draft.details[draft.index] &&
+        q.rangeKey === draft.queue[draft.index].rangeKey && !draft.hintUsed) {
+      if (quiz?.sessionId === draft.sessionId) quiz.hintUsed = true;
+      draft.hintUsed = true;
+      Evidence.saveDraft(draft);
+    }
+    $('#range-panel').innerHTML = `<div class="rg-workspace">
+      <div class="rg-controls">
+        <strong class="accent">六人桌 · 100 BB</strong><h2>范围速查</h2>
+        <p>选对手的位置和行动，查看翻牌前的参考范围。</p>
+        <div class="rg-options" aria-label="对手位置">
+          ${RC.POSITIONS.map(p => `<button class="btn" data-lpos="${p}" aria-pressed="${posKey === p}">${p}</button>`).join('')}
         </div>
-        ${entry ? `
-          <div class="range-lookup-body">
-            <div class="range-matrix-wrap">
-              <div class="range-matrix">${matrixHtml(set)}</div>
-              <div class="range-matrix-legend">
-                <span><i class="rg-swatch pair"></i>对子</span>
-                <span><i class="rg-swatch suited"></i>同花</span>
-                <span><i class="rg-swatch offsuit"></i>杂色</span>
-                <span class="range-stats">${statsText(set)}</span>
-              </div>
-            </div>
-            <div class="lib-tip">
-              <b>📖 解读：${esc(POS_CN[state.lookupPos])} · ${esc(RC.ACTIONS.find(a => a.key === state.lookupAction).label)}</b>
-              <p>${esc(entry.note)}</p>
-              <p style="margin-top:6px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--text-dim)">${esc(entry.expr)}</p>
-            </div>
-          </div>`
-        : `<div class="empty">该位置与行动组合暂无基线范围（如大盲率先开池不存在——换一组试试）</div>`}
-      </div>`;
-
-    container.querySelectorAll('[data-lpos]').forEach(b =>
-      b.addEventListener('click', () => { state.lookupPos = b.dataset.lpos; renderLookup(container); }));
-    container.querySelectorAll('[data-lact]').forEach(b =>
-      b.addEventListener('click', () => { state.lookupAction = b.dataset.lact; renderLookup(container); }));
+        <div class="rg-options" aria-label="对手行动">
+          ${RC.ACTIONS.map(a => `<button class="btn" data-lact="${a.key}" aria-pressed="${actionKey === a.key}">${a.label}</button>`).join('')}
+        </div>
+        ${q ? `<strong class="accent">${stats(keys)}</strong>${explain(q)}` : ''}
+        <p class="rg-swipe">左右滑动查看完整矩阵</p>
+      </div>
+      ${q ? matrixHtml(keys, 'lookup-matrix') : `<p class="rg-unavailable">${unavailable(posKey, actionKey)}请换一个位置或行动。</p>`}
+    </div>`;
+    $('#range-panel').querySelectorAll('[data-lpos],[data-lact]').forEach(btn => {
+      btn.onclick = () => {
+        if (btn.dataset.lpos) lookup.posKey = btn.dataset.lpos;
+        else lookup.actionKey = btn.dataset.lact;
+        showLookup();
+        $(btn.dataset.lpos ? `[data-lpos="${lookup.posKey}"]` : `[data-lact="${lookup.actionKey}"]`).focus({ preventScroll:true });
+      };
+    });
   }
 
-  /* ================= 测验模式 ================= */
-  function quizPool() {
-    // 可出题的（位置 × 行动）组合
-    const pool = [];
-    for (const pos of RC.POSITIONS) {
-      for (const act of RC.ACTIONS) {
-        const key = RC.lookupRange(pos, act.key);
-        if (key) pool.push({ posKey: pos, actionKey: act.key, rangeKey: key });
-      }
+  const current = () => quiz.queue[quiz.index];
+  const answered = () => !!quiz.details[quiz.index];
+  function save() {
+    if (since != null) {
+      const now = performance.now();
+      quiz.elapsedMs += Math.round(now - since);
+      since = now;
     }
-    return pool;
+    Evidence.saveDraft(quiz);
   }
 
-  function startQuiz() {
-    const pool = quizPool().sort(() => Math.random() - 0.5);
-    state.quizResults = [];
-    state.quizRound = 0;
-    state.quizQueue = pool.slice(0, state.quizSize);
-    nextQuizQuestion();
+  function pause() {
+    if (mode !== 'quiz' || !quiz || since == null) return;
+    save();
+    since = null;
+  }
+  function resume() {
+    if (window.App?.current() === 'range' && mode === 'quiz' && quiz && !answered() && since == null && !document.hidden) since = performance.now();
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
+  window.addEventListener('pagehide', pause);
+  window.addEventListener('pageshow', resume);
+
+  function start(queue) {
+    if (!window.App.canStart()) return;
+    summary = null;
+    quiz = { type:'range', view:'range', sessionId:Evidence.newSession(), queue, details:[],
+      index:0, selected:[], hintUsed:false, elapsedMs:0 };
+    save();
+    showQuestion();
   }
 
-  function nextQuizQuestion() {
-    if (state.quizRound >= state.quizQueue.length) { finishQuiz(); return; }
-    const item = state.quizQueue[state.quizRound];
-    state.quizCurrent = {
-      ...item,
-      targetSet: RC.parseRangeClasses(RC.RANGES[item.rangeKey].expr)
+  function validDraft(d) {
+    const valid = keys => Array.isArray(keys) && keys.length <= matrix.length && keys.every(key => matrix.includes(key));
+    return d.view === 'range' && d.type === 'range' && Array.isArray(d.queue) && d.queue.length <= pool.length &&
+      d.queue.every(q => q && scenario(q.posKey, q.actionKey)?.rangeKey === q.rangeKey && typeof q.rangeKey === 'string') &&
+      Number.isInteger(d.index) && d.index >= 0 && d.index < d.queue.length &&
+      Array.isArray(d.details) && [d.index, d.index + 1].includes(d.details.length) &&
+      d.details.every((r, i) => r && r.posKey === d.queue[i].posKey && r.actionKey === d.queue[i].actionKey &&
+        r.rangeKey === d.queue[i].rangeKey && [r.score,r.precision,r.recall].every(n => Number.isInteger(n) && n >= 0 && n <= 100) &&
+        valid(r.selected) && valid(r.miss) && valid(r.extra)) &&
+      valid(d.selected) && typeof d.hintUsed === 'boolean' && Number.isFinite(d.elapsedMs) && d.elapsedMs >= 0;
+  }
+
+  function grade() {
+    if (answered() || !quiz.selected.length) return;
+    pause();
+    const q = current(), target = reference(q), mine = new Set(quiz.selected);
+    const extra = [...mine].filter(k => !target.has(k));
+    const miss = [...target].filter(k => !mine.has(k));
+    const n = RC.rangeStats(mine).combos, total = RC.rangeStats(target).combos;
+    const hit = n - RC.expandClasses(extra).length;
+    quiz.details.push({ ...q, selected:[...mine], extra, miss, answered:true, timedOut:false,
+      hintUsed:quiz.hintUsed, elapsedMs:quiz.elapsedMs, score:Math.round(200 * hit / (n + total)),
+      precision:Math.round(100 * hit / n), recall:Math.round(100 * hit / total) });
+    save();
+    showQuestion();
+  }
+
+  function advance() {
+    if (!quiz || !answered()) return;
+    if (quiz.index + 1 === quiz.queue.length) {
+      const { details, sessionId, type } = quiz, count = details.length;
+      const avgScore = Math.round(details.reduce((sum, d) => sum + d.score, 0) / count);
+      const good = details.filter(d => d.score >= 80).length;
+      summary = Evidence.commit({type, sessionId, timed:false, title:`范围测验 ${count} 题`, count, avgScore, good, details});
+      if (!summary) return; // 写入失败时保留最后一题，可原位重试
+      quiz = null;
+      showSummary();
+    } else {
+      Object.assign(quiz, { index:quiz.index + 1, selected:[], hintUsed:false, elapsedMs:0, scroll:0 });
+      save();
+      showQuestion();
+    }
+    window.scrollTo(0,0);
+  }
+
+  function showSummary() {
+    const { avgScore, good, count, details } = summary;
+    const first = details.reduce((a,b) => b.score < a.score ? b : a);
+    $('#range-panel').innerHTML = `<div class="rg-intro">
+      <strong class="accent">范围测验 · 本组完成</strong>
+      <h2>平均 ${avgScore} 分</h2><p>本组有 ${good} / ${count} 题达到 80 分。</p>
+      <div class="rg-actions">
+        <button class="gold-btn" id="rq-end">结束练习</button>
+        <button class="gold-link" id="rq-again">再来一组</button>
+        <button class="gold-link" id="rq-history">查看历史记录</button>
+      </div>
+      <button class="gold-link" id="rq-lookup">速查复习 · ${label(first)}（${first.score} 分）</button>
+    </div>`;
+    $('#rq-end').onclick = () => window.App.switchView('practice');
+    $('#rq-again').onclick = () => start(PC.shuffle(pool).slice(0, count));
+    $('#rq-history').onclick = () => window.App.switchView('history');
+    $('#rq-lookup').onclick = () => {
+      lookup.posKey = first.posKey;
+      lookup.actionKey = first.actionKey;
+      window.App.switchView('range', {mode:'lookup'});
     };
-    state.quizSelected = new Set();
-    state.quizAnswered = false;
-    render();
   }
 
-  function gradeQuiz() {
-    const target = state.quizCurrent.targetSet;
-    const mine = state.quizSelected;
-    // 按组合数（而非类别数）计算，更贴近真实范围宽度感知
-    const combosOf = set => RC.expandClasses(set).length;
-    const intersection = new Set([...mine].filter(k => target.has(k)));
-    const hit = combosOf(intersection), mineN = combosOf(mine), targetN = combosOf(target);
-    const precision = mineN ? hit / mineN : 0;   // 你选的有多少是对的
-    const recall = targetN ? hit / targetN : 0;  // 该选的你选了多少
-    const f1 = (precision + recall) ? 2 * precision * recall / (precision + recall) : 0;
-    const score = Math.round(f1 * 100);
-    state.quizResults.push({
-      posKey: state.quizCurrent.posKey,
-      actionKey: state.quizCurrent.actionKey,
-      rangeKey: state.quizCurrent.rangeKey,
-      hit, mineN, targetN, precision, recall, score
-    });
-    state.quizAnswered = true;
-    render();
-  }
-
-  function finishQuiz() {
-    const rs = state.quizResults;
-    const avg = Math.round(rs.reduce((s, r) => s + r.score, 0) / rs.length);
-    const good = rs.filter(r => r.score >= 80).length;
-
-    window.Store.add({
-      type: 'range',
-      title: `范围测验 ${rs.length} 题`,
-      avgScore: avg,
-      count: rs.length,
-      good,
-      details: rs.map(r => ({
-        posKey: r.posKey, actionKey: r.actionKey, score: r.score,
-        precision: Math.round(r.precision * 100), recall: Math.round(r.recall * 100)
-      }))
-    });
-
-    const worst = rs.slice().sort((a, b) => a.score - b.score)[0];
-    $('#range-panel').innerHTML = `
-      <div class="panel" style="text-align:center">
-        <h2>本组测验完成</h2>
-        <p style="font-size:44px;font-weight:800;color:var(--green-dark);margin:14px 0 4px">${avg}</p>
-        <p style="color:var(--text-dim)">平均 F1 分（满分 100） · ${good}/${rs.length} 题达成优秀（≥80）</p>
-        ${worst ? `<p style="font-size:13px;color:var(--text-dim);margin-top:6px">最薄弱：<b>${esc(POS_CN[worst.posKey])} · ${esc(RC.ACTIONS.find(a => a.key === worst.actionKey).label)}</b>（${worst.score} 分）——建议切到速查模式对照记忆。</p>` : ''}
-        <div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
-          <button class="btn primary" id="rq-again">再来一组</button>
-          <button class="btn" id="rq-lookup">去速查复习</button>
-          <button class="btn" id="rq-history">查看历史记录</button>
-        </div>
-      </div>`;
-    $('#rq-again').addEventListener('click', startQuiz);
-    $('#rq-lookup').addEventListener('click', () => { state.mode = 'lookup'; render(); });
-    $('#rq-history').addEventListener('click', () => window.App.switchView('history'));
-  }
-
-  /* ---------- 测验渲染 ---------- */
-  function renderQuiz(container) {
-    const cur = state.quizCurrent;
-    const act = RC.ACTIONS.find(a => a.key === cur.actionKey);
-    const r = state.quizAnswered ? state.quizResults[state.quizResults.length - 1] : null;
-
-    container.innerHTML = `
-      <div class="panel">
-        <div class="q-head">
-          <span class="badge cat">范围测验</span>
-          <span style="margin-left:auto;font-size:13px;color:var(--text-dim)">第 ${state.quizRound + 1} / ${state.quizQueue.length} 题</span>
-        </div>
-        <div class="progress"><div style="width:${Math.round(state.quizRound / state.quizQueue.length * 100)}%"></div></div>
-        <h2 style="margin:10px 0 4px">对手在 ${esc(POS_CN[cur.posKey])}，${esc(act.hint)}</h2>
-        <p class="sub">请在矩阵上圈出他的基线范围${state.quizAnswered ? '（已提交）' : '，圈完点「提交答案」'}</p>
-
-        <div class="range-matrix-wrap">
-          <div class="range-matrix" id="quiz-matrix">
-            ${state.quizAnswered
-              ? matrixHtml(state.quizSelected, { graded: true, answerSet: cur.targetSet })
-              : matrixHtml(state.quizSelected, { interactive: true })}
+  function showQuestion() {
+    const q = current(), result = quiz.details[quiz.index];
+    resume();
+    $('#range-panel').innerHTML = `<div class="rg-workspace">
+      <div class="rg-controls">
+        <div class="rg-actions"><strong class="accent">范围测验 · ${quiz.index+1} / ${quiz.queue.length}</strong>
+          <button class="gold-link" id="rq-quit">暂停</button></div>
+        <h2>${label(q)}</h2>
+        ${result ? `<div class="rg-grade" role="status">
+            <strong class="accent">${result.score} 分 · 多选 ${result.extra.length} 类 · 漏选 ${result.miss.length} 类</strong>
+            <p>精确率 ${result.precision}% · 召回率 ${result.recall}%</p>
+            <p>参考范围有 ${stats(reference(q))}</p>
           </div>
-          ${state.quizAnswered ? `
-          <div class="range-matrix-legend">
-            <span><i class="rg-swatch" style="background:var(--green)"></i>选对</span>
-            <span><i class="rg-swatch" style="background:var(--red)"></i>多选（不属于范围）</span>
-            <span><i class="rg-swatch" style="background:#f5c86b"></i>漏选（属于范围但没选）</span>
-          </div>` : legendHtml()}
-        </div>
-
-        ${state.quizAnswered ? `
-          <div class="explain">
-            <div class="score-line">${r.score >= 80 ? '✅ 优秀' : r.score >= 50 ? '🟡 有偏差' : '❌ 差距较大'}　本题得分：<b>${r.score}</b> / 100</div>
-            <p style="font-size:14px;margin-bottom:6px">
-              精确率 ${Math.round(r.precision * 100)}%（你选的 ${r.mineN} 组合中 ${r.hit} 个正确） ·
-              召回率 ${Math.round(r.recall * 100)}%（标准 ${r.targetN} 组合你覆盖 ${r.hit} 个）
-            </p>
-            <p style="font-size:13.5px;margin-bottom:6px"><b>标准答案：</b><code style="font-size:12px">${esc(RC.RANGES[cur.rangeKey].expr)}</code></p>
-            <p style="font-size:13.5px">📖 ${esc(RC.RANGES[cur.rangeKey].note)}</p>
-            <div style="margin-top:12px;text-align:right">
-              <button class="btn primary" id="rq-next">${state.quizRound + 1 >= state.quizQueue.length ? '查看本组成绩' : '下一题'}</button>
-            </div>
-          </div>`
-        : `
-          <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <button class="btn primary" id="rq-submit" ${state.quizSelected.size ? '' : 'disabled'}>提交答案</button>
-            <button class="btn" id="rq-clear">清空重选</button>
-            <button class="btn" id="rq-quit">退出测验</button>
-          </div>`}
-      </div>`;
-
-    if (!state.quizAnswered) {
-      $('#quiz-matrix').addEventListener('click', e => {
-        const cell = e.target.closest('.rg-cell');
-        if (!cell || cell.disabled) return;
-        const key = cell.dataset.key;
-        if (state.quizSelected.has(key)) state.quizSelected.delete(key);
-        else state.quizSelected.add(key);
-        cell.classList.toggle('on', state.quizSelected.has(key));
-        const stats = $('#range-stats-live');
-        if (stats) stats.textContent = statsText(state.quizSelected);
-        $('#rq-submit').disabled = !state.quizSelected.size;
-      });
-      $('#rq-submit').addEventListener('click', gradeQuiz);
-      $('#rq-clear').addEventListener('click', () => { state.quizSelected = new Set(); render(); });
-      $('#rq-quit').addEventListener('click', () => { state.quizCurrent = null; render(); });
+          ${explain(q)}`
+        : `<p>六人桌，100 BB。选出对手此时可能拿到的手牌，再与参考范围对照。</p>
+          <strong id="range-stats-live" aria-live="polite">${stats(quiz.selected)}</strong>
+          <p class="rg-swipe">左右滑动矩阵，点选或取消手牌</p>`}
+      </div>
+      ${matrixHtml(quiz.selected, 'quiz-matrix', result && reference(q))}
+      <div class="rg-actions rg-submit">${result
+        ? `<button class="gold-btn" id="rq-next">${quiz.index+1 === quiz.queue.length ? '查看本组成绩' : '下一题'}</button>
+           <button class="gold-link" id="rq-chapter">读起手牌章节</button>`
+        : `<button class="gold-btn" id="rq-submit" ${quiz.selected.length ? '' : 'disabled'}>提交答案</button>
+           <button class="gold-link" id="rq-clear">清空重选</button>`}
+      </div>
+    </div>`;
+    const wrap = $('#quiz-matrix').parentElement;
+    wrap.scrollLeft = quiz.scroll || 0;
+    wrap.onscroll = () => { if (quiz && wrap.isConnected) quiz.scroll = wrap.scrollLeft; };
+    $('#rq-quit').onclick = () => window.App.switchView('practice');
+    if (result) {
+      $('#rq-next').onclick = advance;
+      $('#rq-chapter').onclick = () => window.Library.open('starting', { returnView:'range', returnLabel:'范围测验' });
     } else {
-      $('#rq-next').addEventListener('click', () => { state.quizRound++; nextQuizQuestion(); });
+      $('#quiz-matrix').onclick = e => {
+        const cell = e.target.closest('button[data-key]');
+        if (!cell || cell.disabled || answered()) return;
+        const key = cell.dataset.key, selected = new Set(quiz.selected);
+        if (selected.has(key)) selected.delete(key); else selected.add(key);
+        quiz.selected = [...selected];
+        cell.classList.toggle('on', selected.has(key));
+        cell.setAttribute('aria-pressed', String(selected.has(key)));
+        $('#range-stats-live').textContent = stats(selected);
+        $('#rq-submit').disabled = !selected.size;
+        save();
+      };
+      $('#rq-submit').onclick = () => { grade(); window.scrollTo(0,0); };
+      $('#rq-clear').onclick = () => { quiz.selected = []; save(); showQuestion(); };
     }
   }
 
-  /* ================= 首页 / 主渲染 ================= */
-  function render() {
-    const panel = $('#range-panel');
-    const s = window.Store.stats();
-    const rangeStatsChip = (() => {
-      const all = window.Store.query({ type: 'range' });
-      if (!all.length) return '';
-      const avg = Math.round(all.reduce((sum, r) => sum + (r.avgScore || 0), 0) / all.length);
-      return `<span class="stat-chip">已测 ${all.length} 组 · 平均 ${avg} 分</span>`;
-    })();
-
-    // 测验进行中
-    if (state.mode === 'quiz' && state.quizCurrent) {
-      renderQuiz(panel);
-      return;
-    }
-
-    panel.innerHTML = `
-      <div class="panel">
-        <h2>范围训练</h2>
-        <p class="sub">读范围是翻牌后一切决策的起点。速查模式帮你随时校准「对手该有什么牌」；测验模式随机抽位置与行动，检验你能不能把范围圈准。</p>
-        <div class="quiz-stats">
-          <span class="stat-chip">速查条目 ${Object.keys(RC.RANGES).length} 个</span>
-          <span class="stat-chip">测验题库 ${quizPool().length} 种情境</span>
-          ${rangeStatsChip}
-        </div>
-        <div class="mode-tabs" style="max-width:420px">
-          <button class="btn mode-tab ${state.mode === 'lookup' ? 'primary' : ''}" data-rmode="lookup">📊 范围速查</button>
-          <button class="btn mode-tab ${state.mode === 'quiz' ? 'primary' : ''}" data-rmode="quiz">🎯 范围测验</button>
-        </div>
-        <div id="range-body"></div>
-      </div>`;
-
-    panel.querySelectorAll('[data-rmode]').forEach(b =>
-      b.addEventListener('click', () => { state.mode = b.dataset.rmode; state.quizCurrent = null; render(); }));
-
-    const body = $('#range-body');
-    if (state.mode === 'lookup') {
-      renderLookup(body);
-    } else {
-      body.innerHTML = `
-        <div class="panel" style="margin-top:16px">
-          <h2>开始范围测验</h2>
-          <p class="sub">每题给出一个位置与行动，在矩阵上圈出标准基线范围。评分按组合数计算 F1：既惩罚多选（精确率），也惩罚漏选（召回率）。</p>
-          <div class="filters">
-            <div class="filter-group">
-              <label>本组题数</label>
-              <select id="rq-size">
-                <option value="5">5 题（快速）</option>
-                <option value="10" selected>10 题（标准）</option>
-                <option value="${quizPool().length}">全部情境（${quizPool().length} 题）</option>
-              </select>
-            </div>
-            <button class="btn primary" id="rq-start">开始测验</button>
-          </div>
-        </div>`;
-      $('#rq-size').addEventListener('change', e => { state.quizSize = Number(e.target.value); });
-      $('#rq-start').addEventListener('click', startQuiz);
-    }
+  function showSetup() {
+    const {rangeCount, rangeAvg} = Store.stats();
+    $('#range-panel').innerHTML = `<div class="rg-intro">
+      <strong class="accent">范围测验 · 六人桌 · 100 BB</strong>
+      <h2>对手可能拿什么牌？</h2>
+      <p>根据位置和行动，在 13 × 13 矩阵里选出你认为对手会打的手牌。</p>
+      <p>每类对子有 6 种组合，同花有 4 种，杂色有 12 种。按组合数计算 F1 分数，多选和漏选都会扣分。</p>
+      <div class="rg-actions">
+        <label for="rq-size">本组题数</label>
+        <select id="rq-size">${[5,10,pool.length].map(n =>
+          `<option value="${n}" ${n === size ? 'selected' : ''}>${n === pool.length ? '全部 ' : ''}${n} 题</option>`).join('')}</select>
+        <button class="gold-btn" id="rq-start">开始测验</button>
+      </div>
+      ${rangeCount ? `<p>已完成 ${rangeCount} 组 · 平均 ${rangeAvg} 分</p>` : ''}
+    </div>`;
+    $('#rq-size').onchange = e => { size = Number(e.target.value); };
+    $('#rq-start').onclick = () => { start(PC.shuffle(pool).slice(0, size)); window.scrollTo(0,0); };
   }
 
-  window.RangeTrainer = { render };
+  function render(nextMode, options = {}) {
+    mode = nextMode;
+    if (mode === 'lookup') return showLookup();
+    if (options.returning) {
+      if (quiz) return showQuestion();
+      if (summary) return showSummary();
+    }
+    quiz = summary = since = null;
+    const draft = options.draft || Evidence.loadDraft();
+    if (options.replay) {
+      const q = scenario(options.replay.posKey, options.replay.actionKey);
+      showSetup();
+      if (q) start([q]);
+      else Store.warn('旧记录的位置与行动无法组成有效情境，请重新选择测验。');
+    } else if (draft?.view === 'range') {
+      if (validDraft(draft)) { quiz = draft; showQuestion(); }
+      else { Store.warn('范围测验草稿不完整，请在练习首页结束该组后重试。'); showSetup(); }
+    } else showSetup();
+  }
+
+  window.RangeTrainer = { render, pause, resume };
 })();

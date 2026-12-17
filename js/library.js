@@ -13,7 +13,7 @@
   let currentChapter = CHAPTERS[0].id;
   let searchQuery = '';
   /** 打开章节后需要高亮并滚动的关键词 */
-  let pendingHighlight = '';
+  let pendingMatch = null;
   /** 由其他模块跳转时保留，用于回到原来的页面与未结束会话 */
   let returnContext = null;
 
@@ -27,7 +27,7 @@
     if (b.tip) return [b.tip];
     if (b.warn) return [b.warn];
     if (b.table) return b.table.head.concat(...b.table.rows);
-    if (b.kv) return Object.entries(b.kv).map(([k, v]) => k + ' ' + v);
+    if (b.kv) return Object.entries(b.kv).flat();
     return [];
   }
 
@@ -38,7 +38,7 @@
     const results = [];
     for (const ch of CHAPTERS) {
       let secTitle = '';
-      for (const b of ch.blocks) {
+      for (const b of [{ h:ch.title }, { p:ch.subtitle }, ...ch.blocks]) {
         if (b.h) secTitle = b.h;
         for (const text of blockTexts(b)) {
           const lower = text.toLowerCase();
@@ -50,28 +50,27 @@
         }
       }
     }
-    return results.slice(0, 40);
+    return results;
   }
 
   /* ---------------- 渲染 ---------------- */
 
   function render() {
     $('#library-panel').innerHTML = `
-      <div class="panel">
+      <div class="tool-head">
         <h2>策略知识库</h2>
-        <p class="sub">德扑策略理论手册 · 与题库训练、自由练习的知识点一一对应。建议按章顺序通读，遇到不熟的术语先查附录。</p>
         ${returnContext ? `
           <div class="lib-return-context">
-            <span>已从「${esc(returnContext.label)}」跳转至此</span>
-            <button class="btn primary" id="lib-return-source">← 返回${esc(returnContext.label)}继续训练</button>
+            <button class="gold-link" id="lib-return-source">← 返回${esc(returnContext.label)}</button>
           </div>` : ''}
         <div class="lib-search">
           <input type="search" id="lib-search-input" class="lib-search-input"
-                 placeholder="搜索章节、术语、概念…（如：补牌、按钮位、同花）"
+                 aria-label="搜索知识库" placeholder="查章节或术语，如补牌"
                  value="${esc(searchQuery)}">
-          ${searchQuery ? '<button class="btn lib-search-clear" id="lib-search-clear">✕ 清除</button>' : ''}
+          <button class="btn lib-search-clear" id="lib-search-clear" hidden>清除</button>
         </div>
-        <div class="library-layout">
+      </div>
+      <div class="library-layout">
           <aside class="lib-toc" id="lib-toc">
             ${CHAPTERS.map(c => `
               <button class="toc-item ${c.id === currentChapter ? 'active' : ''}" data-ch="${c.id}">
@@ -79,8 +78,7 @@
                 <span>${esc(c.title)}</span>
               </button>`).join('')}
           </aside>
-          <article class="lib-body" id="lib-body"></article>
-        </div>
+          <article class="lib-body panel" id="lib-body" tabindex="-1"></article>
       </div>`;
 
     const input = $('#lib-search-input');
@@ -89,13 +87,14 @@
       renderSearchState();
     });
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter') openFirstResult();
+      if (!e.isComposing && e.key === 'Enter') openFirstResult();
     });
     const clearBtn = $('#lib-search-clear');
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
-        searchQuery = '';
-        render();
+        searchQuery = input.value = '';
+        renderSearchState();
+        input.focus();
       });
     }
 
@@ -110,10 +109,7 @@
 
     document.querySelectorAll('.toc-item').forEach(btn => {
       btn.addEventListener('click', () => {
-        currentChapter = btn.dataset.ch;
-        document.querySelectorAll('.toc-item').forEach(b =>
-          b.classList.toggle('active', b.dataset.ch === currentChapter));
-        renderChapter();
+        openChapter(btn.dataset.ch);
       });
     });
 
@@ -122,6 +118,7 @@
 
   /** 根据 searchQuery 决定展示搜索结果还是章节正文（不重建面板，避免输入框失焦） */
   function renderSearchState() {
+    $('#lib-search-clear').hidden = !searchQuery;
     if (searchQuery.trim()) {
       renderResults();
     } else {
@@ -132,22 +129,22 @@
   function renderResults() {
     const q = searchQuery.trim();
     const results = search(q);
-    const hl = t => esc(t).replace(
-      new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'),
-      '<mark>$1</mark>'
-    );
+    const hl = t => {
+      const i = t.toLowerCase().indexOf(q.toLowerCase());
+      return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
+    };
 
     $('#lib-body').innerHTML = `
       <header class="lib-chapter-head">
         <div class="lib-chapter-icon">🔎</div>
         <div>
           <h2>搜索「${esc(q)}」</h2>
-          <p>共 ${results.length} 条结果${results.length >= 40 ? '（仅显示前 40 条，请换更精确的关键词）' : ''}，点击结果跳转对应章节。</p>
+          <p>共 ${results.length} 条结果${results.length > 40 ? '（仅显示前 40 条，请换更精确的关键词）' : ''}，点击结果跳转对应章节。</p>
         </div>
       </header>
       ${results.length === 0
         ? '<div class="empty">没有找到相关内容，换个关键词试试，例如「补牌」「位置」「诈唬」。</div>'
-        : results.map((r, i) => `
+        : results.slice(0, 40).map((r, i) => `
           <button class="lib-result" data-ri="${i}">
             <span class="lib-result-head">
               <span class="lib-result-ch">${r.ch.icon} ${esc(r.ch.title)}</span>
@@ -159,23 +156,24 @@
     document.querySelectorAll('.lib-result').forEach(btn => {
       btn.addEventListener('click', () => {
         const r = results[+btn.dataset.ri];
-        openChapter(r.ch.id, r.text);
+        openChapter(r.ch.id, r);
       });
     });
   }
 
-  /** 打开指定章节并定位、高亮包含 text 的块 */
-  function openChapter(chapterId, matchText) {
+  function openChapter(chapterId, match) {
     currentChapter = chapterId;
-    pendingHighlight = matchText || searchQuery.trim();
-    document.querySelectorAll('.toc-item').forEach(b =>
+    pendingMatch = match ? { index: match.ch.blocks.indexOf(match.block), query: searchQuery.trim() } : null;
+    searchQuery = $('#lib-search-input').value = '';
+    document.querySelectorAll('#lib-toc .toc-item').forEach(b =>
       b.classList.toggle('active', b.dataset.ch === currentChapter));
-    renderChapter();
+    renderSearchState();
+    if (!match) $('#lib-body').scrollIntoView({ block:'start' });
   }
 
   function openFirstResult() {
-    const results = search(searchQuery);
-    if (results.length) openChapter(results[0].ch.id, results[0].text);
+    const [first] = search(searchQuery);
+    if (first) openChapter(first.ch.id, first);
   }
 
   function renderChapter() {
@@ -190,16 +188,12 @@
           <p>${esc(ch.subtitle)}</p>
         </div>
       </header>
-      ${ch.blocks.map(renderBlock).join('')}
+      ${ch.blocks.map((b,i) => `<div data-block="${i}">${renderBlock(b)}</div>`).join('')}
       <footer class="lib-chapter-foot">${chapterNav(ch)}</footer>`;
 
     document.querySelectorAll('[data-goto]').forEach(btn => {
       btn.addEventListener('click', () => {
-        currentChapter = btn.dataset.goto;
-        document.querySelectorAll('.toc-item').forEach(b =>
-          b.classList.toggle('active', b.dataset.ch === currentChapter));
-        renderChapter();
-        document.getElementById('library-panel').scrollIntoView({ behavior: 'smooth' });
+        openChapter(btn.dataset.goto);
       });
     });
 
@@ -208,34 +202,24 @@
 
   /** 渲染后处理：高亮关键词并滚动到第一个命中块 */
   function applyPendingHighlight() {
-    const q = pendingHighlight.trim();
-    if (!q) return;
-    pendingHighlight = '';
-
-    const body = $('#lib-body');
-    const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    let firstMark = null;
-
-    const walk = node => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const idx = node.textContent.toLowerCase().indexOf(q.toLowerCase());
-        if (idx < 0) return;
-        const span = document.createElement('span');
-        const after = node.textContent.slice(idx);
-        node.textContent = node.textContent.slice(0, idx);
-        span.innerHTML = esc(after).replace(re, '<mark>$&</mark>');
-        node.parentNode.insertBefore(span, node.nextSibling);
-        if (!firstMark) firstMark = span;
-      } else if (node.nodeType === Node.ELEMENT_NODE && !['SCRIPT', 'STYLE', 'MARK'].includes(node.tagName)) {
-        Array.from(node.childNodes).forEach(walk);
-      }
-    };
-    walk(body);
-
-    if (firstMark) {
-      const target = firstMark.closest('.lib-h, .lib-p, .lib-ul, .lib-tip, .lib-warn, .lib-table-wrap, .kv-row') || firstMark;
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!pendingMatch) return;
+    const { index, query } = pendingMatch;
+    pendingMatch = null;
+    const target = index < 0 ? $('#lib-body header') : $(`#lib-body [data-block="${index}"]`);
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let first, node;
+    while ((node = walker.nextNode())) {
+      const i = node.data.toLowerCase().indexOf(query.toLowerCase());
+      if (i < 0) continue;
+      const hit = node.splitText(i);
+      hit.splitText(query.length);
+      const mark = document.createElement('mark');
+      hit.replaceWith(mark);
+      mark.append(hit);
+      first ||= mark;
+      walker.currentNode = hit;
     }
+    (first || target).scrollIntoView({ block:'center', inline:'nearest' });
   }
 
   function chapterNav(ch) {
@@ -270,6 +254,7 @@
     render,
     /** 外部跳转：切到知识库视图并打开指定章节 */
     open(chapterId, options) {
+      searchQuery = '';
       if (CHAPTERS.some(c => c.id === chapterId)) currentChapter = chapterId;
       returnContext = options && options.returnView && options.returnLabel
         ? { view: options.returnView, label: options.returnLabel }
