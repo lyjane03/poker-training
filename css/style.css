@@ -903,9 +903,10 @@ body { min-height:100svh; background:var(--side); }
 }
 @media(max-width:720px) {
   :root { --header-h:58px; }
+  .brand { min-width:44px; justify-content:center; }
   .brand span:last-child { display:none; }
   .brand-icon { width:21px; height:27px; font-size:20px; }
-  .topbar-inner { grid-template-columns:auto 1fr auto; padding:0 9px 0 14px; }
+  .topbar-inner { grid-template-columns:auto 1fr auto; padding-inline:6px; }
   .tabs { justify-content:center; gap:clamp(0px,calc(7vw - 23px),24px); font-size:15px; }
   .nav-end { font-size:13px; }
   .spotlight { grid-template-columns:1fr; gap:20px; padding:24px 6% 30px; min-height:0; }

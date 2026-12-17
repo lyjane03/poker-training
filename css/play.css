@@ -4,7 +4,7 @@ body #history-panel:has(.coach-analysis) { max-width:none; margin:0; padding:0; 
 #game-home, .play-summary { color:white; }
 #game-home .club-welcome {
   border:0; border-radius:24px; padding:clamp(24px,5vw,76px); margin:3vh 0 0;
-  background:radial-gradient(ellipse at 90% 20%,#6861a7,transparent 65%),var(--bg);
+  background:radial-gradient(ellipse at 90% 20%,#595593,transparent 65%),var(--bg);
 }
 #game-home .club-eyebrow { color:var(--gold); font-size:17px; }
 #game-home .club-welcome p, .play-setup p, .play-summary p {
