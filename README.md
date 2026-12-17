@@ -8,7 +8,7 @@
 
 | 顶栏 | 使用方式 |
 |---|---|
-| 练习 | 对照练习与下方四类自选。题库可按主题、难度、顺序、掌握情况自定题组。听牌练补牌、二四法则和底池赔率。场景练固定局面，范围测验练 13×13 圈选。|
+| 练习 | 对照练习与下方四类自选。题库可按主题、难度、题数、掌握情况自定题组。按难度由浅入深，同难度随机。听牌练补牌、二四法则和底池赔率。场景练固定局面，范围测验练 13×13 圈选。|
 | 实战 | 3、5 或 10 手六人桌。每手重新分配 100 BB，庄家轮换，五位对手牌风整场固定。轮到自己才能操作，输入本次追加金额时，按钮显示加到的总额。可收藏拿不准的决定。|
 | 复盘 | 按类型和时间筛选，展开记录看原题、逐街点评、趋势和失误分布。收藏只关联具体题目或决定。历史最好分达到 80 分仍视为掌握，近期表现另看。|
 | 工具 | 搜索策略手册、按位置和行动速查范围，或指定手牌和范围模拟 5000 次。模拟中平分计半胜，公共牌选 0、3、4 或 5 张。|
@@ -48,7 +48,7 @@ set -e
 evidence_dir="$(mktemp -d)"
 node test/club-layout-test.js "$evidence_dir/original" --full
 node test/journey-browser.js "$evidence_dir/journey"
-for f in test/{evidence-test,lesson-facts-test,history-observations,mentor-test,table-test,routes-test,storage-browser-test,contrast-flow-test,six-test,turn-test,practice-browser,clock-browser,play-browser,tools-browser,history-browser,mentor-browser}.js; do
+for f in test/{evidence-test,lesson-facts-test,history-observations,mentor-test,table-test,routes-test,storage-browser-test,contrast-flow-test,six-test,turn-test,practice-browser,repeat-browser,clock-browser,play-browser,tools-browser,history-browser,mentor-browser}.js; do
   node "$f" "$evidence_dir/$(basename "$f" .js)"
 done
 ```

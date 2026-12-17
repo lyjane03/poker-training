@@ -231,7 +231,9 @@
       </div>
       <p class="sub">同组不重复，题目不足时练完当前类别的所有题目。</p>
     </div>`;
-    $('#drill-start').onclick = startSession;
+    $('#drill-start').onclick = () => startSession({
+      cat:$('#drill-cat').value, count:Number($('#drill-count').value)
+    }, $('#drill-timed').value === 'on');
   }
 
   const hints = {
@@ -254,12 +256,11 @@
     };
   }
 
-  function startSession() {
-    const cat = $('#drill-cat').value;
-    const count = Number($('#drill-count').value);
+  function startSession(filters, timed) {
+    const { cat, count } = filters;
     const pool = DRILLS.filter(d => cat === 'all' || d.cat === cat);
     const keys = PC.shuffle(pool).slice(0, count || pool.length).map(d => d.id);
-    flow.start(keys, { timed: $('#drill-timed').value === 'on' });
+    flow.start(keys, { timed, filters });
   }
   const flow = Practice.create({
     view:'drill', type:'drill', name:'场景特训', key:d => d.id, question,
@@ -269,7 +270,7 @@
         return items.length ? [`${label} ${items.filter(d => d.ok).length}/${items.length}`] : [];
       }).join('　');
     },
-    repeat: (keys, timed) => $('#drill-count') ? startSession() : flow.start(keys, { timed })
+    repeat: (keys, timed, filters) => filters ? startSession(filters, timed) : flow.start(keys, { timed })
   });
   window.Drill = { renderHome, pause:flow.pause, resume:flow.resume };
 })();

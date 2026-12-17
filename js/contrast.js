@@ -36,10 +36,13 @@
   };
 
   function question(id) {
-    const [prefix, variant, number] = String(id).split('-');
+    if (typeof id !== 'string') return null;
+    const [,variant,number] = id.split('-');
     const pairIndex = Number(number);
-    const sample = groups[variant]?.[pairIndex];
-    if (prefix !== 'contrast' || !sample || !Number.isInteger(pairIndex)) return null;
+    if (!Object.hasOwn(groups,variant) || !Number.isSafeInteger(pairIndex) ||
+        id !== 'contrast-' + variant + '-' + pairIndex) return null;
+    const sample = groups[variant][pairIndex];
+    if (!sample) return null;
     const { board, best, focus, explanation, more, opponent } = sample;
     const seats = ['BTN','SB','BB','UTG','MP','CO'].map((position, idx) => ({
       idx, position, stack: idx === 0 || idx === 2 ? stack : undefined,
@@ -90,5 +93,5 @@
     const keys = Object.hasOwn(groups, variant) ? groups[variant].map((_, i) => `contrast-${variant}-${i}`) : [];
     flow.start(keys, { variant, timed: options.timed === true });
   }
-  window.Contrast = { renderHome, pause:flow.pause, resume:flow.resume };
+  window.Contrast = { question, renderHome, pause:flow.pause, resume:flow.resume };
 })();

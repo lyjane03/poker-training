@@ -100,7 +100,7 @@
       App.switchView('practice');
     }
 
-    function start(keys, { timed = false, variant } = {}) {
+    function start(keys, { timed = false, variant, filters } = {}) {
       if (!Array.isArray(keys) || !keys.length) return unavailable();
       const items = keys.map(question);
       if (items.some(q => !q)) return unavailable();
@@ -115,7 +115,7 @@
         return contrast ? indices : PokerCore.shuffle(indices);
       });
       session = {
-        v: 2, sessionId: Evidence.newSession(), view, type, variant, timed,
+        v: 2, sessionId: Evidence.newSession(), view, type, variant, timed, filters,
         keys, orders, idx: 0, results: [], favorites: [], elapsedMs: 0, hintUsed: false
       };
       persist();
@@ -277,7 +277,7 @@
       find('lib').onclick = () => Library.open(q.lib, { returnView: view, returnLabel: name });
       const explanation = document.createElement('div');
       find('lib').before(explanation);
-      window.Mentor.explain(explanation, r);
+      window.Mentor.explain(explanation, r, ref(i));
       const more = panel().querySelector('.pr-more');
       if (more && review == null) more.ontoggle = () => {
         if (!more.isConnected || !active()) return;
@@ -363,7 +363,7 @@
             type === 'quiz' && wrong.length ? button('retry-wrong','重练本组错题') : button('again','再来一组')}
           ${button('back','结束练习','gold-btn')}
         </div>
-        <div class="pr-links">${button('history','查看历史记录')}${!contrast ? button('home','返回选题') : ''}</div>
+        <div class="pr-links">${button('history','查看历史记录')}${!contrast ? button('setup','返回选题') : ''}</div>
       </div>`;
       root.querySelectorAll('[data-review]').forEach(b => {
         b.onclick = () => {
@@ -374,8 +374,8 @@
       if (!saved) find('retry-save').onclick = finish;
       if (extend) find('extend').onclick = () => App.switchView(view, {variant: extend.variant});
       if (find('retry-wrong')) find('retry-wrong').onclick = () => start(wrong, { timed });
-      if (find('again')) find('again').onclick = () => config.repeat(keys, timed);
-      if (find('home')) find('home').onclick = () => App.switchView(view);
+      if (find('again')) find('again').onclick = () => config.repeat(keys, timed, session.filters);
+      if (find('setup')) find('setup').onclick = () => App.switchView(view);
       find('back').onclick = () => App.switchView('practice');
       find('history').onclick = () => App.switchView('history');
       if (from != null) root.querySelector(`[data-review="${from}"]`).focus();

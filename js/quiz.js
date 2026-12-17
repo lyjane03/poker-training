@@ -90,13 +90,15 @@
     $('#quiz-cat').addEventListener('change', renderPreview);
     $('#quiz-diff').addEventListener('change', renderPreview);
     $('#quiz-scope').addEventListener('change', renderPreview);
-    $('#quiz-start').addEventListener('click', startSession);
+    $('#quiz-start').addEventListener('click', () => startSession(filters(), $('#quiz-timed').value === 'on'));
   }
 
-  function poolByFilters() {
-    const cat = $('#quiz-cat').value;
-    const diff = $('#quiz-diff').value;
-    const scope = $('#quiz-scope').value;
+  function filters() {
+    return { cat:$('#quiz-cat').value, diff:$('#quiz-diff').value,
+      scope:$('#quiz-scope').value, count:Number($('#quiz-count').value) };
+  }
+
+  function poolByFilters({cat, diff, scope}) {
     const best = bestScores();
     return QUESTIONS.filter(q => {
       if (cat !== 'all' && q.category !== cat) return false;
@@ -108,16 +110,16 @@
     });
   }
 
-  function pickQuestions() {
-    let pool = poolByFilters();
+  function pickQuestions(settings) {
+    let pool = poolByFilters(settings);
     // 由浅入深：先难度升序，同难度内随机
     pool = PokerCore.shuffle(pool).sort((a, b) => a.difficulty - b.difficulty);
-    const count = Number($('#quiz-count').value);
+    const { count } = settings;
     return count > 0 ? pool.slice(0, count) : pool;
   }
 
   function renderPreview() {
-    const pool = poolByFilters();
+    const pool = poolByFilters(filters());
     const best = bestScores();
 
     $('#quiz-preview').innerHTML = pool.length
@@ -170,14 +172,14 @@
     };
   }
 
-  function startSession() {
-    const keys = pickQuestions().map(q => q.id);
+  function startSession(settings, timed) {
+    const keys = pickQuestions(settings).map(q => q.id);
     if (!keys.length) { alert('该条件下没有题目，请调整筛选。'); return; }
-    flow.start(keys, { timed: $('#quiz-timed').value === 'on' });
+    flow.start(keys, { timed, filters:settings });
   }
   const flow = Practice.create({
     view:'quiz', type:'quiz', name:'题库训练', key:d => d.qid, question,
-    repeat: (keys, timed) => $('#quiz-count') ? startSession() : flow.start(keys, { timed })
+    repeat: (keys, timed, settings) => settings ? startSession(settings, timed) : flow.start(keys, { timed })
   });
   window.Quiz = { renderHome, pause:flow.pause, resume:flow.resume };
 })();

@@ -86,7 +86,7 @@ const answeredLesson = Game.reviewDecision(ctx, { type: 'raise', paid: 9 });
 
 额外使用三个独立键，均在同一浏览器、同一来源生效。
 
-- `poker_trainer_draft_v1` 保留一组未完成练习、选项顺序、进度与有效用时。实战不保存进行中草稿。
+- `poker_trainer_draft_v1` 保留一组未完成练习、选项顺序、进度与有效用时。题库和场景另保留本组的筛选设置。复练或旧草稿没有筛选信息时，按原组题号与计时状态重练。实战不保存进行中草稿。
 - `poker_trainer_favorites_v1` 只存定位引用。组内标记在结算保存后生效。记录被裁剪后提示过期，允许手动移除引用。
 - `poker_trainer_preferences_v1` 保存是否看过位置示范等偏好。
 
