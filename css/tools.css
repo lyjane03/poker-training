@@ -21,7 +21,7 @@
 :is(#range-panel,#equity-panel) .range-matrix { grid-template-columns:repeat(13,minmax(44px,1fr)); }
 :is(#range-panel,#equity-panel) .rg-cell {
   position:relative; aspect-ratio:auto; font-size:14px; border-radius:6px;
-  opacity:1; transform:none;
+  opacity:1; transform:none; transition:border-color .1s;
 }
 :is(#range-panel,#equity-panel) .rg-cell:not(:disabled):hover { background-color:var(--choice); color:var(--text); }
 :is(#range-panel,#equity-panel) .rg-cell.on:not(:disabled):hover { background:var(--green-dark); color:white; }
