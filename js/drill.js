@@ -263,6 +263,12 @@
   }
   const flow = Practice.create({
     view:'drill', type:'drill', name:'场景特训', key:d => d.id, question,
+    breakdown(results) {
+      return Object.entries(CAT_NAME).flatMap(([category, label]) => {
+        const items = results.filter(d => d.cat === category);
+        return items.length ? [`${label} ${items.filter(d => d.ok).length}/${items.length}`] : [];
+      }).join('　');
+    },
     repeat: (keys, timed) => $('#drill-count') ? startSession() : flow.start(keys, { timed })
   });
   window.Drill = { renderHome, pause:flow.pause, resume:flow.resume };

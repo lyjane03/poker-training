@@ -142,7 +142,9 @@
         return q && Array.isArray(order) && order.length === q.options.length &&
           new Set(order).size === order.length && order.every(n => Number.isInteger(n) && q.options[n]);
       });
-      if (!valid) unavailable();
+      const validResults = valid && draft.results.every((item, i) => item && typeof item === 'object' &&
+        Number.isFinite(item.score) && (item.timedOut || questions[i]?.options[item.chosenIndex]));
+      if (!validResults) unavailable();
       else {
         session = draft;
         show();
@@ -332,6 +334,7 @@
       const hintCount = results.filter(r => r.hintUsed).length;
       const facts = contrast ? config.recap(results) :
         `${timed ? '限时' : '学习'} · 均分 ${avg} · ${type === 'draw' ? '答对' : '达到 80 分'} ${results.length - wrong.length} / ${results.length} 题`;
+      const breakdown = config.breakdown?.(results);
       const rows = results.map((r, i) => {
         const q = questions[i];
         return `<button data-review="${i}" class="pr-row ${r.ok ? '' : 'pr-different'}">
@@ -348,6 +351,7 @@
       root.innerHTML = `<div class="pr-summary">
         <strong class="accent">${results.length} ${unit}练习完成</strong>
         <h2>${esc(title)}</h2><p>${esc(facts)}${hintCount ? ` · ${hintCount} ${unit}用过提示` : ''}</p>
+        ${breakdown ? `<p>${esc(breakdown)}</p>` : ''}
         ${saved ? '' : `<p role="alert">历史未保存。${button('retry-save','重新保存')}</p>`}
         <div class="pr-row pr-head"><span>${unit}序</span><span>手牌</span><span>公共牌</span><span>你选了</span><span>本题建议</span><span>回顾</span></div>
         ${rows}

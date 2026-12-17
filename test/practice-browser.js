@@ -143,6 +143,7 @@ async function run({ resize, navigateTrainer, evaluate, click, key, shot, c, unt
     }
     await resize(320,707);
     await fit(view+'-summary');
+    if (view==='drill') assert.match(await read('#drill-session'),/赔率与全下 [0-3]\/3/);
     await resize(1280,707);
     const [record] = await history();
     assert.equal(record.sessionId,frozen.sessionId);
