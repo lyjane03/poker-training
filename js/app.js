@@ -78,6 +78,7 @@
     if (!target) return;
     const previous = current;
     const was = section(previous);
+    if (name !== 'practice' && demo) dismiss();
     const mode = options.mode || (previous === 'tools' ? 'lookup' : 'quiz');
     const tool = name === 'range' ? mode === 'lookup' : section(name) === 'tools';
     if (tool && previous && was !== 'tools') source = { name:previous, scroll:scrollY, mode:rangeMode };
@@ -85,7 +86,7 @@
     const resume = returning && name !== 'range';
     if (previous !== name || name === 'range') modules[previous]?.pause?.();
     if (name !== 'library') Library.clearReturnContext();
-    if (!tool && !resume && previous !== name) Coaching.close();
+    if (!tool && !resume) Coaching.close();
     if (name === 'range') rangeMode = mode;
     current = name;
     tabs.forEach(t => {
@@ -111,6 +112,7 @@
   function dismiss() {
     if (!demo) return;
     demo = false;
+    $('#daily').replaceChildren();
     Evidence.setPreferences({ demoSeen:true });
   }
 
@@ -121,7 +123,7 @@
     switchView(route.dataset.view || route.dataset.open || 'practice');
   });
   back.onclick = () => { if (source) switchView(source.name, {mode:source.mode}); };
-  $('#show-demo').onclick = () => { demo = true; switchView('practice'); };
+  $('#show-demo').onclick = () => { source = null; demo = true; switchView('practice'); };
   window.App = { switchView, canStart, current: () => current };
   demo = !Evidence.preferences().demoSeen && !Evidence.loadDraft() && !Store.loadAll().length;
   switchView('practice');

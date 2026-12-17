@@ -19,7 +19,7 @@ async function run({c,evaluate,until,shot,key,navigateTrainer}) {
     await evaluate(`(()=>{const s=document.querySelector('#game-hands');s.add(new Option('测试一手','1'));s.value='1';})()`);
     await key('#game-start');
     for(const [street,type,paid] of route) {
-      await until(`document.querySelector('.table-info strong')?.innerText === ${JSON.stringify(street)} && document.querySelector('.action-buttons [data-act=${type}]')`);
+      await until(`document.querySelector('#view-game.active .table-info strong')?.innerText === ${JSON.stringify(street)} && document.querySelector('.action-buttons [data-act=${type}]')`);
       if(type==='raise') await evaluate(`document.querySelector('#raise-amt').value=${paid}`);
       await key(`.action-buttons [data-act=${type}]`);
     }
