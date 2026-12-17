@@ -218,12 +218,12 @@
       title: '诈唬的最小有效尺度',
       scenario: {
         heroHand: '6♠ 5♠', position: 'BTN', stackDepth: '100BB',
-        board: 'A♦ K♦ 3♣ 8♥（转牌圈）', potInfo: '底池 20BB',
+        board: 'A♦ K♦ 3♠ 2♥（转牌圈）', potInfo: '底池 20BB',
         villainAction: '翻牌你 c-bet 被跟；转牌对手过牌',
         extra: '你只有卡顺听牌（gutshot）+ 后门花破产，想半诈唬'
       },
       options: [
-        { key: 'raise', label: '下注 7~10BB（半池）', score: 100, feedback: '正确。半池尺度达到与更大注相近的弃牌率，同时控制诈唬成本；半诈唬还有 4 张顺子补牌兜底。' },
+        { key: 'raise', label: '下注 7~10BB（35%~50% 底池）', score: 100, feedback: '正确。半池尺度达到与更大注相近的弃牌率，同时控制诈唬成本；半诈唬还有 4 张顺子补牌兜底。' },
         { key: 'raise', label: '下注 25BB（超池）', score: 40, feedback: '超池提高了诈唬成本。对手范围在此牌面若有 A 基本不会弃，超池只是让诈唬更贵。' },
         { key: 'check', label: '过牌看免费牌', score: 65, feedback: '可接受的稳健选项：卡顺只有约 8% 河牌命中率，免费看牌也不算错，但放弃了弃牌权益。' }
       ],
@@ -266,12 +266,12 @@
       title: '河牌的价值诈唬比',
       scenario: {
         heroHand: 'A♦ 5♦', position: 'BTN', stackDepth: '100BB',
-        board: 'K♦ 7♦ 2♣ 9♠ 4♥（河牌，你同花成牌）', potInfo: '底池 50BB，你打算做底池大小下注',
+        board: 'K♦ 7♦ 2♣ 9♠ 4♦（河牌，你同花成牌）', potInfo: '底池 50BB，你打算做底池大小下注',
         villainAction: '对手河牌过牌',
         extra: '思考：整条河牌下注范围应如何构建？'
       },
       options: [
-        { key: 'raise', label: '下注 50BB：同花价值下注', score: 100, feedback: '正确。底池大小下注时，河牌范围理论配比约 2:1（价值:诈唬），同花是范围顶端，必须下注。' },
+        { key: 'raise', label: '下注 50BB：同花价值下注', score: 100, feedback: '正确。底池大小下注时，河牌范围理论配比约 2:1（价值:诈唬），这里你有 A 高同花，适合下注取价值。' },
         { key: 'check', label: '过牌求摊牌', score: 30, feedback: '同花是范围顶部牌，过牌让价值白白流失；GTO 要求用最强牌持续施压，才能给诈唬提供掩护。' }
       ],
       theory: {
@@ -290,10 +290,10 @@
         heroHand: 'J♦ T♦', position: 'BB', stackDepth: '100BB',
         board: 'Q♠ 8♦ 5♣（翻牌圈）', potInfo: '底池 12BB',
         villainAction: '按钮位对手持续下注半池 6BB',
-        extra: '你有卡顺听牌+两张高张+后门同花'
+        extra: '你等一张 9 成顺，还有后门同花机会'
       },
       options: [
-        { key: 'call', label: '跟注 6BB', score: 100, feedback: '正确。底池赔率 3:1 只需 25% 胜率，卡顺+高张+后门权益足够；且按 MDF 你必须高频防守半池注。' },
+        { key: 'call', label: '跟注 6BB', score: 100, feedback: '正确。底池赔率 3:1 只需 25% 胜率，卡顺和后门同花让这手牌可以考虑防守。最小防守频率针对整个范围，单手能否跟注还取决于对手的下注范围。' },
         { key: 'fold', label: '弃牌（Fold）', score: 35, feedback: '弃牌过度。面对半池 c-bet 弃掉所有听牌/高张会让对手用任意两张牌获利，你在被系统性剥削。' },
         { key: 'raise', label: '加注到 18BB', score: 55, feedback: '半诈唬加注是合理的攻击性选项（尤其对有后门花的听牌），但在盲注位无位置时频率不宜过高。' }
       ],
@@ -310,14 +310,14 @@
       id: 'gt-03', category: 'gto', difficulty: 3,
       title: '阻断牌（Blocker）诈唬',
       scenario: {
-        heroHand: 'A♦ Q♠', position: 'BB', stackDepth: '80BB',
-        board: 'K♦ J♦ 4♦ 7♠ 2♦（河牌，四张方块）', potInfo: '底池 45BB',
+        heroHand: 'A♦ Q♠', position: 'BTN', stackDepth: '80BB',
+        board: 'K♦ J♦ 4♦ 7♠ 2♣（河牌，三张方块）', potInfo: '底池 45BB',
         villainAction: '整手牌对手连续下注，河牌过牌',
         extra: '你持有 A♦——坚果同花阻断牌，但本身只是 A 高'
       },
       options: [
         { key: 'raise', label: '诈唬下注 30~45BB', score: 100, feedback: '正确。A♦ 阻断了对手坚果同花的可能，是河牌诈唬的理想候选：阻断强牌 + 自身无摊牌价值。' },
-        { key: 'check', label: '过牌摊牌', score: 40, feedback: 'A 高在四同花牌面几乎没有摊牌价值（输给任何对子和任意方块）。过牌等于放弃了权益最高的诈唬机会。' },
+        { key: 'check', label: '过牌摊牌', score: 40, feedback: '你只有 A 高，能赢一部分错过听牌的对手。若对手会弃掉弱对子，持 A♦ 诈唬才更有吸引力。' },
         { key: 'fold', label: '（无法弃牌）', score: 0, feedback: '对手过牌后你可以选择过牌摊牌或下注，不存在弃牌。' }
       ],
       theory: {
@@ -594,12 +594,12 @@
       title: '河牌超池下注',
       scenario: {
         heroHand: 'Q♦ J♦', position: 'BTN', stackDepth: '后手 120BB',
-        board: 'T♦ 9♦ 2♣ 4♠ K♦（河牌，你 Q 高同花）', potInfo: '底池 60BB',
+        board: 'T♦ 9♦ 2♣ 4♠ K♦（河牌，K 高同花顺）', potInfo: '底池 60BB',
         villainAction: '对手在河牌过牌（翻牌转牌都跟注了你的下注）',
-        extra: '牌面有四张方片可能？不——牌面只有三张方片 T♦9♦K♦，你是 Q♦J♦ 组成坚果第二同花，对手范围有大量 K♦x、中小方片和对子'
+        extra: '你用 Q♦ J♦ 连成 9♦ 到 K♦ 的同花顺。假设对手常用普通同花跟大注。'
       },
       options: [
-        { key: 'raise', label: '超池下注 80~120BB', score: 100, feedback: '正确。河牌出现第三张方片后，你的范围极化为同花或空气，对手用 K♦ 单张或小花跟注动机强——超池最大化价值。' },
+        { key: 'raise', label: '超池下注 80~120BB', score: 100, feedback: '你拿到最大牌。如果对手愿意用 A 高同花等牌跟超池下注，可以用大尺度争取更多价值。' },
         { key: 'raise', label: '标准下注 30BB（半池）', score: 60, feedback: '能拿到价值但偏保守。对手连续跟注两条街显示有成牌/听牌，第三张方片后愿意为大注支付的次级同花不少。' },
         { key: 'check', label: '过牌求稳', score: 15, feedback: '范围顶端的牌过牌是重大价值流失——河牌没有「下一街」可以弥补。' }
       ],
@@ -621,19 +621,19 @@
         heroHand: '8♥ 7♥', position: 'BB', stackDepth: '100BB',
         board: 'A♥ K♦ 6♥ 3♣（转牌圈，你有同花听牌）', potInfo: '底池 24BB',
         villainAction: '对手下注 12BB（半池）',
-        extra: '你跟注后底池将变成 48BB，河牌还剩一张牌'
+        extra: '跟注后底池为 48 BB。假设对手会在河牌用一对再跟 20 BB，且你成花就能赢。'
       },
       options: [
-        { key: 'call', label: '跟注 12BB', score: 100, feedback: '正确。需要胜率 = 12÷48 = 25%；同花听牌河牌约 19.6% 直接胜率，略低——但击中后通常能再赢一条街（隐含赔率补足），跟注是正 EV。' },
-        { key: 'fold', label: '弃牌（Fold）', score: 45, feedback: '直接赔率差一点（19.6% vs 25%），若没有隐含赔率概念弃牌可以理解——但坚果同花听牌的隐含赔率几乎总是够的。' },
+        { key: 'call', label: '跟注 12BB', score: 100, feedback: '不计后续投入，跟注门槛为 12 ÷ 48 = 25%。成花概率为 9 ÷ 46 ≈ 19.6%。按题设成花可额外赢 20 BB，且未成花不再投入，门槛降至 12 ÷ 68 ≈ 17.6%。' },
+        { key: 'fold', label: '弃牌（Fold）', score: 45, feedback: '单看当前价格，靠成花不够。题设给了额外价值。实战若碰到更大的同花，或对手不愿再付钱，弃牌也有理由。' },
         { key: 'raise', label: '加注到 36BB 半诈唬', score: 55, feedback: '单挑池中有一定弃牌权益时可行，但对手在 A 高牌面连打两条街，范围偏强，诈唬成功率存疑。' }
       ],
       theory: {
         name: 'GTO 基础 · 底池赔率与隐含赔率',
         points: [
-          '底池赔率公式：所需胜率 = 跟注额 ÷（底池 + 跟注额 × 2 后的总池）……简化：跟注 12 赢 36（24+12），需 12/48=25%。',
-          '速记「二四法则」：转牌后听牌胜率 ≈ 补牌数 × 2%（同花听牌 9 补 ≈ 18%）。',
-          '直接赔率不够时看隐含赔率：坚果听牌击中后能从强牌身上再榨一条街，差的几%通常能补回来。'
+          '假设后续没有投入和抽水，所需胜率 = 跟注额 ÷ 跟注后的底池。本题为 12 ÷ 48 = 25%。',
+          '速记「二四法则」：转牌后命中补牌的概率 ≈ 补牌数 × 2%（同花听牌 9 补 ≈ 18%）。',
+          '成花概率和摊牌胜率要分开看。能否多赢一笔取决于对手的牌力和跟注倾向。'
         ]
       }
     },
@@ -785,19 +785,19 @@
       title: '多人池的诈唬禁忌',
       scenario: {
         heroHand: 'Q♠ J♠', position: 'BTN', stackDepth: '100BB',
-        board: 'A♥ 8♣ 4♦ 2♠（转牌圈，你只有两高张+卡顺）', potInfo: '底池 25BB（三人池）',
+        board: 'A♥ 8♣ 4♦ 2♠（转牌圈，你没有对子，也没有一张牌能完成的顺子听牌）', potInfo: '底池 25BB（三人池）',
         villainAction: '大盲和中位都过牌',
         extra: '翻牌没人下注，转牌再次全过'
       },
       options: [
         { key: 'check', label: '过牌（Check back）', score: 100, feedback: '正确。多人池转牌诈唬需要所有对手弃牌，概率极低；保留筹码到河牌再评估，或在对手再次示弱时小规模试探。' },
-        { key: 'raise', label: '下注 15BB 半诈唬', score: 30, feedback: '两人过牌后你仍需要同时打走两个范围——即使每人弃牌率 60%，同时弃牌也只有 36%，低于半池诈唬所需的 40%。' },
+        { key: 'raise', label: '下注 15BB 诈唬', score: 30, feedback: '假设两人独立地各有 60% 概率弃牌，同时弃牌约为 36%。忽略被跟后的胜率，下注 15 BB 争取 25 BB 需要 15 ÷ 40 = 37.5% 的弃牌率。' },
         { key: 'raise', label: '全下诈唬 80BB', score: 5, feedback: '用空气在三人池全下是灾难级打法。总有人会有一对以上牌力跟注。' }
       ],
       theory: {
         name: '多人底池 · 诈唬数学',
         points: [
-          '多人池诈唬成功概率 = 各人弃牌率的乘积。三人池里即使每人 60% 弃牌率，总成功率也只有 36%。',
+          '若两人的弃牌决定相互独立，同时弃牌的概率等于两人弃牌率的乘积。',
           '因此多人池应大幅缩减诈唬频率，把诈唬留给单挑池或有明确读牌时。',
           '多人池的正确利润来源：价值下注放宽（更多人有第二好牌）+ 减少诈唬 + 用强听牌半诈唬。'
         ]
@@ -813,7 +813,7 @@
         extra: '两人持续行动，牌面极其湿润'
       },
       options: [
-        { key: 'raise', label: '加注到 35BB', score: 100, feedback: '正确。你有 12+ 张补牌（坚果同花 9 + 卡顺 3~6），加注可以同时打走弱牌、建立底池、利用弃牌权益+成牌赔率双通道盈利。' },
+        { key: 'raise', label: '加注到 35BB', score: 100, feedback: '正确。你有 12 张成花或成顺补牌（9 张方片，加 3 张非方片 K），加注可以同时打走弱牌、建立底池、利用弃牌权益+成牌赔率双通道盈利。' },
         { key: 'call', label: '跟注 10BB', score: 55, feedback: '跟注可行但被动：你让按钮用便宜价格继续，且翻牌圈不加注后转牌很可能面对更大压力。强听牌应该主动。' },
         { key: 'fold', label: '弃牌（Fold）', score: 5, feedback: '严重错误。12+ 补牌的强听牌在多人池里是「准成牌」，弃牌等于放弃大量权益。' }
       ],
