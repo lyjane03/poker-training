@@ -41,7 +41,7 @@
     </div>`;
   }
 
-  function render({ hole, board = [], pot, seats = [], dealer, actor, log = [], street } = {}) {
+  function render({ hole, board = [], pot, seats = [], dealer, actor, log = [], street, review = false } = {}) {
     const hero = seats.find(s => s.idx === 0);
     const others = seats.filter(s => s.idx !== 0);
     const live = others.filter(s => !s.folded);
@@ -53,14 +53,14 @@
       <div class="club-felt tv-felt${live.length <= 1 ? ' tv-duel' : ''}">
         <div class="tv-rail" aria-hidden="true"></div>
         <div class="tv-meta">
-          <div class="table-info">${title ? `<strong>${title}</strong><span>${live.length + (hero && !hero.folded ? 1 : 0)} 人在池</span>` : ''}${street ? `<span>${esc(street)}</span>` : ''}</div>
+          <div class="table-info">${street ? `<strong>${esc(street)}</strong>` : ''}${title ? `<span>${title}</span><span>${live.length + (hero && !hero.folded ? 1 : 0)} 人在池</span>` : ''}</div>
           ${lines.length ? `<details class="tv-log"><summary aria-label="行动记录"><span>行动记录</span></summary><ol>${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ol></details>` : ''}
         </div>
         ${hero || heroCards.length ? seatHtml(hero || { idx: 0 }, dealer, actor, heroCards) : ''}
         <div class="tv-foes">${others.map(s => seatHtml(s, dealer, actor)).join('')}</div>
         <div class="board-area tv-board" aria-label="底池与公共牌">
           ${amount ? `<div class="tv-pot"><i aria-hidden="true"></i>底池<strong>${amount}</strong></div>` : ''}
-          ${board.length ? `<div class="tv-community" data-count="${board.length}">${board.map(card).join('')}</div>` : ''}
+          ${board.length ? `<div class="tv-community" data-count="${board.length}"${review ? ' data-coach-board' : ''}>${board.map(card).join('')}</div>` : ''}
         </div>
       </div></div>`;
   }

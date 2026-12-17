@@ -304,3 +304,8 @@
     flex: none; width: auto; padding: 2px; background: none; border: none; box-shadow: none; color: var(--tv-ink);
   }
 }
+@container felt (max-width:710px) {
+  .tv-duel .tv-meta { inset-inline:0; }
+  .tv-duel .tv-meta .table-info { display:flex; font-size:12px; }
+  .tv-duel .tv-meta .table-info span { display:none; }
+}
