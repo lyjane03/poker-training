@@ -74,6 +74,9 @@ async function withBrowser(run, out) {
     '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--remote-debugging-pipe', `--user-data-dir=${profile}`
   ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  // Chrome 退出后，独立的更新进程可能仍持有继承的 stderr 写端。
+  // 仅断开本测试的读端，避免子进程 close 一直等待，无需操作后台服务。
+  browser.once('exit', () => browser.stderr.destroy());
   const closed = new Promise(resolve => browser.once('close', resolve));
   const errors = [];
   const call = connect(browser, errors);
