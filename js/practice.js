@@ -172,6 +172,7 @@
       });
       persist();
       feedback(idx);
+      if (window.matchMedia('(max-width:720px)').matches) window.scrollTo(0, 0);
     }
 
     function toolbar(i) {
@@ -209,11 +210,11 @@
       root.innerHTML = TableView.layout(TableView.render(q.table) + facts, '');
       if (session.results[i]) feedback(i);
       else {
-        const hint = `<div class="pr-hint" ${session.hintUsed ? '' : 'hidden'}>${esc(q.hint)}</div>`;
+        const hint = `<div class="pr-hint" ${session.hintOpen ? '' : 'hidden'}>${esc(q.hint)}</div>`;
         const body = TableView.panel({
           eyebrow: q.topic, title: q.title, description: q.description,
           options: session.orders[i].map(n => q.options[n]),
-          footerHtml: button('hint', session.hintUsed ? '收起提示' : '看提示') + '<span>可用数字键作答</span>' + hint
+          footerHtml: button('hint', session.hintOpen ? '收起提示' : '看提示') + '<span>可用数字键作答</span>' + hint
         });
         panel().innerHTML = toolbar(i) + '<div class="pr-status" role="status"></div>' + body;
         panel().querySelectorAll('.tv-option').forEach(el => el.classList.add('opt'));
@@ -227,10 +228,6 @@
           persist();
           if (!block.hidden) block.scrollIntoView({ block:'nearest' });
         };
-        if (session.hintUsed && session.hintOpen === false) {
-          panel().querySelector('.pr-hint').hidden = true;
-          find('hint').textContent = '看提示';
-        }
         unbind = TableView.bindOptions(panel(), answer);
         resume();
       }

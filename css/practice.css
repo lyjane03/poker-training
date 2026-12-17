@@ -98,3 +98,19 @@ button.pr-row:hover,button.pr-row:focus-visible { background:#4b5c83; border-rad
   .pr-cards { gap:2px; }
   .pr-session .tv-option { font-size:16px; padding-inline:.6em; gap:.5em; }
 }
+@media (max-width:720px) {
+  .pr-next { position:static; }
+  .pr-summary .pr-row small { font-size:13px; }
+  .pr-session .tv-description { font-size:15px; }
+}
+@media (max-width:720px) and (max-height:760px) {
+  #view-contrast.pr-session .tv-stage { max-width:min(100%,365px); }
+  #view-contrast .tv-felt.tv-duel { padding-top:9px; gap:8px; }
+  #view-contrast .tv-board { gap:9px; }
+  #view-contrast .tv-rail { bottom:40px; }
+  #view-contrast .tv-title { font-size:21px; }
+  #view-contrast .tv-options { margin-top:12px; gap:8px; }
+  #view-contrast .tv-option { min-height:48px; }
+  #view-contrast .tv-footer { margin-top:4px; }
+  #view-contrast .pr-tools { margin-bottom:0; }
+}
