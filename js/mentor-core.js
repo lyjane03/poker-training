@@ -22,15 +22,29 @@
   const text = v => typeof v === 'string' ? v.slice(0,70) : '';
   const bool = v => typeof v === 'boolean' ? v : null;
 
+  // 对照题用原题反查。只按语义下标核对选择，不能拿屏幕显示顺序代替。
+  function validContrast(d) {
+    if (!Object.hasOwn(groups,d.variant) || !Number.isInteger(d.pairIndex) ||
+        d.id !== 'contrast-' + d.variant + '-' + d.pairIndex || !cards(d.hole,d.board)) return false;
+    const q = window.Contrast?.question?.(d.id);
+    if (!q || !['id','variant','pairIndex','position','pot','stack','condition','opponent'].every(k => d[k] === q.detail[k]) ||
+        !['hole','board'].every(k => d[k].join(',') === q.detail[k].join(','))) return false;
+    const best = q.options.reduce((a,b) => a.score >= b.score ? a : b);
+    if (d.bestIndex !== q.options.indexOf(best) || d.best !== best.key || d.bestPaid !== best.paid ||
+        d.bestLabel !== best.label) return false;
+    if (d.answered === false) return [d.chosenIndex,d.chosen,d.chosenLabel,d.paid,d.total].every(v => v == null);
+    const choice = Number.isInteger(d.chosenIndex) && q.options[d.chosenIndex];
+    return d.answered === true && d.timedOut !== true && !!choice && d.chosen === choice.key &&
+      d.chosenLabel === choice.label && d.paid === choice.paid && d.total === choice.paid;
+  }
+
   function practice(d, timed = d.timed) {
     const fact = {
       dimension:'strategy', timed:bool(timed), hintUsed:bool(d.hintUsed), answered:bool(d.answered),
       timedOut:bool(d.timedOut), elapsedMs:amount(d.elapsedMs) ? d.elapsedMs : null
     };
     if (d.cat === 'contrast') {
-      if (!Object.hasOwn(groups,d.variant) || !cards(d.hole,d.board) || d.board.length !== 3 ||
-          !amount(d.pot) || d.pot === 0 || !amount(d.stack) ||
-          (d.answered && (!amount(d.paid) || d.paid > d.stack || d.paid !== d.total || d.chosen !== (d.paid ? 'bet' : 'check')))) return null;
+      if (!validContrast(d)) return null;
       fact.mode = 'contrast';
       fact.topic = groups[d.variant].label;
       const ranks = d.board.map(c => c[0]).sort((a,b) => window.PokerCore.RANK_VALUE[b] - window.PokerCore.RANK_VALUE[a]);
@@ -67,14 +81,14 @@
   }
 
   // 只取近期能回跳的练习。限时可与另一维度交叉，同一道题只作为一次证据。
-  function recent(records, dimension, days = 30, now = Date.now()) {
+  function recent(records, dimension, days = 30, now = Date.now(), current) {
     const cutoff = days === 'all' ? 0 : now - Number(days) * 86400000;
     const rows = [], seen = new Set(), sample = new Set(), order = new Map();
     const represented = new Set();
     for (const record of records) {
       if (record?.v !== 2 || record.type === 'game' || !Number.isFinite(record.ts) || record.ts < cutoff || record.ts > now) continue;
       for (const row of window.Evidence.read(record)) {
-        if (!row.ref) continue;
+        if (!row.ref || (current?.sessionId === row.ref.sessionId && current.index === row.ref.index)) continue;
         const key = JSON.stringify(row.ref);
         if (seen.has(key)) continue;
         const fact = practice(row.detail,row.timed);
@@ -102,6 +116,33 @@
     return Array.from(sample).sort((a,b) => order.get(a.ref.sessionId) - order.get(b.ref.sessionId) || a.ref.index - b.ref.index);
   }
 
+  // 下注轮以各座位本街投入的最大值计价。底池包括已弃牌座位的全部投入。
+  function consistentBets(ctx, streets) {
+    const near = (a,b) => Math.abs(a-b) < 1e-8;
+    const hero = ctx.seats[0];
+    if (ctx.seats.length !== 6 || !hero || hero.folded || hero.allIn ||
+        hero.position !== ctx.position || hero.stack !== ctx.stack || hero.bet !== ctx.bet ||
+        hero.invested !== ctx.invested || !near(ctx.pot,ctx.seats.reduce((sum,s) => sum+s.invested,0)) ||
+        !near(ctx.toCall,Math.max(...ctx.seats.map(s => s.bet))-ctx.bet) ||
+        new Set(ctx.seats.map(s => s.position)).size !== ctx.seats.length) return false;
+    const actions = ctx.legal.actions;
+    if (actions.includes('call') !== (ctx.toCall > 0) || actions.includes('check') !== (ctx.toCall === 0) ||
+        actions.includes('fold') !== (ctx.toCall > 0) || actions.includes('raise') !== (ctx.stack > ctx.toCall) ||
+        new Set(actions).size !== actions.length) return false;
+    // 每街同一人可多次加注，行动元组记录的 total 是累计额，只取各街最后一次。
+    const totals = ctx.seats.map(() => [0,0,0,0]);
+    let previous = 0;
+    for (const a of ctx.history) {
+      const street = streets.indexOf(a.street);
+      if (!Number.isInteger(a.idx) || ctx.seats[a.idx]?.position !== a.position || street < previous ||
+          a.total < totals[a.idx][street]) return false;
+      totals[a.idx][street] = a.total;
+      previous = street;
+    }
+    return ctx.seats.every((s,i) => s.idx === i && near(s.stack + s.invested,100) &&
+      near(s.bet,totals[i][streets.indexOf(ctx.street)]) && near(s.invested,totals[i].reduce((a,b) => a+b,0)));
+  }
+
   function decision(ctx) {
     const streets = ['preflop','flop','turn','river'];
     const street = streets.indexOf(ctx?.street);
@@ -116,8 +157,8 @@
           streets.indexOf(a.street) >= 0 && streets.indexOf(a.street) <= street &&
           ['blind','fold','check','call','raise'].includes(a.type))) return null;
     const raise = ctx.legal.raise;
-    if (ctx.legal.actions.includes('raise') !== !!raise ||
-        (raise && (![raise.minExclusive,raise.max].every(amount) || raise.max > ctx.stack))) return null;
+    if (!consistentBets(ctx,streets) || ctx.legal.actions.includes('raise') !== !!raise ||
+        (raise && (raise.minExclusive !== ctx.toCall || raise.max !== ctx.stack))) return null;
     return {
       topic:'行动前', mode:'review', street:ctx.street, hole:ctx.hole, board:ctx.board, position:ctx.position,
       pot:ctx.pot, stack:ctx.stack, callCost:ctx.callCost, toCall:ctx.toCall, shortCall:ctx.callCost < ctx.toCall,

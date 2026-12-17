@@ -44,6 +44,11 @@ async function run({ navigateTrainer, click, key, resize, evaluate, shot, until 
     }
     await click('#contrast-next');
   }
+  await click('#view-contrast [data-review="1"]');
+  await click('#view-contrast .mn-inline summary');
+  await until('document.querySelectorAll("#view-contrast .mn-entry").length === 2');
+  assert.doesNotMatch(await evaluate('document.querySelector("#view-contrast .mn-body").innerText'),/第 2 项/);
+  await click('#contrast-back-summary');
   await click('#contrast-back');
   const before = await storage();
   // 模拟没有本机服务；不检测或启用实际推理。

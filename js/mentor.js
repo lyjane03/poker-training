@@ -168,13 +168,13 @@
     show();
   }
 
-  function inline(node, title, scope, fact, dimension, days) {
+  function inline(node, title, scope, fact, dimension, days, current) {
     node.innerHTML = `<details class="mn-inline"><summary>${title}</summary><div class="mn-body"></div></details>`;
     const drawer = node.firstChild;
     drawer.ontoggle = () => {
       if (!drawer.open || !active(drawer)) return;
       const body = drawer.lastChild;
-      const past = scope === 'review' ? [] : Core.recent(Store.loadAll(),dimension,days);
+      const past = scope === 'review' ? [] : Core.recent(Store.loadAll(),dimension,days,Date.now(),current);
       const rows = fact ? [{fact},...past] : past;
       const context = scope === 'review' ?
         `行动前底池 ${fact.pot} BB，${fact.callCost ? '跟注需再付 ' + fact.callCost + ' BB' : '可以过牌'}。只看当时可见的信息。` :
@@ -193,9 +193,9 @@
     };
   }
 
-  function explain(node,detail) {
+  function explain(node,detail,ref) {
     const fact = detail && Core.practice(detail);
-    if (fact) inline(node,'看看这次怎么想','explain',fact,fact.dimension,30);
+    if (fact) inline(node,'看看这次怎么想','explain',fact,fact.dimension,30,ref);
   }
   function review(node,ctx) {
     const fact = Core.decision(ctx);
