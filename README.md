@@ -2,6 +2,16 @@
 
 用中文练习翻牌前选牌、听牌计算和多街决策。双击 [index.html](index.html) 即可离线使用。训练器由原生 HTML、CSS 和 JavaScript 编写，无需安装依赖或构建。
 
+## 使用 ChatGPT 账号的 GPT 教练
+
+在这台 Mac 上双击 [启动 GPT 教练.command](启动%20GPT%20教练.command)，保留终端窗口。启动器使用 ChatGPT 桌面端自带的 Codex 和当前 ChatGPT 登录，在 Chrome 打开同一个 index.html。同一 Chrome 用户档案和路径下沿用原有存档。直接双击 index.html 仍支持完全离线练习。
+
+1. 完成三手练习，进入「为什么练这组？」。有练习依据后，点击「请 GPT 建议」。也可在答后、复盘观察和实战重答后展开解读。
+2. 默认使用 **GPT-6.3 Astra，推理强度 medium**。每次主动点击才发送所列练习摘录、当前题或当时可见的牌局信息，以及你在当前面板补充的想法。请求使用 ChatGPT 账号的 Codex 额度。账号未登录、模型受限或故障时可以继续本地练习，不切换到 API 密钥或其他型号。
+3. 结束时在启动窗口按 Control+C。连接仅对本次打开的页面有效，刷新后要用 GPT 请重新运行启动器。
+
+启动器需要 Node.js、Google Chrome 和已登录的 ChatGPT 桌面端，只监听 127.0.0.1 的临时端口。浏览器端不读取账号凭证。训练器只保存原有训练记录，不把自述和回复写入训练历史。发给 GPT 的内容适用你的 ChatGPT 账号和工作区的数据处理规则。
+
 ## 开始训练
 
 第一次打开先看位置示范。前面三人弃牌后，按钮位身后仍有两盲。可直接试做三手，或跳过示范，在练习首页选题。给同一手 A♠ K♥ 换三种翻牌，分别过牌、下注 2 BB 或 4.5 BB。答后对照本题假设，练完点任意一手可回看。也可只换对手倾向，或换一组陌生牌面。
@@ -21,7 +31,7 @@
 
 在练习页点「为什么练这组？」可回到最近 30 天的具体练习，或补充一次自己的考虑。补充内容只在当前面板保留。复盘按数学基础、策略理解、限时决策、对手调整分别列出证据。用过提示、超时或缺记录会单列。
 
-默认提供本地题解与事实。只有浏览器已具备可用的中文 LanguageModel，且你主动点击本机教练按钮，才会请求本机解读。它可根据展示的证据和本次说明选择教学问题、练习阶段和已有练习。换题需要你确认。实战解读仅在复盘重答后按需打开。程序不下载模型，不向远端发送训练记录。真实中文模型的教学效果待有可用环境后验证。
+教练基于所列证据和一次自述选择教学阶段、引导问题和现有练习。程序校验引用、可选练习和金额，使用者决定是否换题。未使用启动器时保留本地题解与事实。浏览器若已有可用的中文 LanguageModel，也可主动请求本机解读。
 
 ## 本地运行与存档
 
@@ -48,12 +58,14 @@ set -e
 evidence_dir="$(mktemp -d)"
 node test/club-layout-test.js "$evidence_dir/original" --full
 node test/journey-browser.js "$evidence_dir/journey"
+node test/gpt-bridge.js
+node test/gpt-browser.js "$evidence_dir/gpt-test"
 for f in test/{evidence-test,lesson-facts-test,history-observations,mentor-test,table-test,routes-test,storage-browser-test,contrast-flow-test,six-test,turn-test,practice-browser,repeat-browser,clock-browser,play-browser,tools-browser,history-browser,mentor-browser}.js; do
   node "$f" "$evidence_dir/$(basename "$f" .js)"
 done
 ```
 
-浏览器测试使用新的临时 Chrome 用户档案，双击等价的 `file://` 页面离线打开方式，不接触日常浏览器和历史记录；通过实际按钮与键盘完成普通题库、听牌、六人桌、策略手记及重答、两条固定牌例路线和旧记录阅读，同时检查窄屏布局和中文/英文实际字体并保存截图。`--coaching-only` 可单独重跑固定牌例。计时测试包含一次真实 30 秒等待。教练测试使用合成记录与模型替身，覆盖断网、超时、错误金额与题号。
+浏览器测试使用新的临时 Chrome 用户档案，双击等价的 `file://` 页面离线打开方式，不接触日常浏览器和历史记录；通过实际按钮与键盘完成普通题库、听牌、六人桌、策略手记及重答、两条固定牌例路线和旧记录阅读，同时检查窄屏布局和中文/英文实际字体并保存截图。`--coaching-only` 可单独重跑固定牌例。仅在获准使用账号额度时，额外运行 `node test/gpt-browser.js "$evidence_dir/gpt-real" --live` 做两次合成牌例的真实请求。计时测试包含一次真实 30 秒等待。教练测试使用合成记录与模型替身，覆盖断网、超时、错误金额与题号。
 
 - 修改代码前阅读[项目协作规则](CLAUDE.md)。
 - 调整存档或历史页面时查阅[训练记录字段与兼容说明](docs/training-records.md)。

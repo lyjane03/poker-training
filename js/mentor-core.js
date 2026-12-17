@@ -252,10 +252,20 @@
     return questions[key];
   }
 
+  // 仅本次启动器打开的 file 页面持有随机连接信息，不写入浏览器存档。
+  function connection() {
+    if (typeof location === 'undefined' || location.protocol !== 'file:') return null;
+    const match = /^#coach=(\d{4,5})\.([a-f0-9]{64})$/.exec(location.hash);
+    if (!match || Number(match[1]) < 1024 || Number(match[1]) > 65535) return null;
+    history.replaceState(null,'',location.href.split('#')[0]);
+    return { url:'http://127.0.0.1:'+match[1]+'/coach', key:match[2] };
+  }
+  const bridge = connection();
   const config = () => ({
     expectedInputs:[{ type:'text', languages:['zh'] }], expectedOutputs:[{ type:'text', languages:['zh'] }]
   });
   async function available(timeout = 2500) {
+    if (bridge) return true;
     let timer;
     try {
       const status = await Promise.race([
@@ -273,6 +283,11 @@
       if (ref && !sessions.has(ref.sessionId)) sessions.set(ref.sessionId,sessions.size+1);
       return ['E' + (i+1), { ...fact, group:ref && sessions.get(ref.sessionId), item:ref && ref.index+1 }];
     }));
+    return buildRequest({ evidence, scope, thought, variant });
+  }
+
+  function buildRequest(data) {
+    const { evidence, scope, thought, variant } = data;
     const recommend = scope === 'home';
     const source = scope === 'explain' ? ['E1'] : Object.keys(evidence);
     const rules = Object.fromEntries(source.map(k => [k,allowed(evidence[k])]));
@@ -292,22 +307,31 @@
         scope:dimensions[scope] || scope,
         evidence, currentGroup:variant, selfReport:thought || null })
     ].join('\n');
-    return { prompt, schema, choices, rules };
+    return { prompt, schema, choices, rules, data };
   }
 
-  async function suggest(rows, scope, thought, variant, timeout = 12000) {
+  async function suggest(rows, scope, thought, variant, timeout = bridge ? 70000 : 12000) {
     if (!rows.length) return null;
-    const { prompt, schema, choices, rules } = request(rows,scope,thought,variant);
+    const { prompt, schema, choices, rules, data } = request(rows,scope,thought,variant);
     const controller = new AbortController();
     const { signal } = controller;
     let session, timer;
     async function run() {
       if (!await available() || signal.aborted) return null;
-      session = await window.LanguageModel.create({ ...config(), signal });
-      if (signal.aborted) { session.destroy(); return null; }
-      const raw = await session.prompt(prompt,{ responseConstraint:schema, signal });
-      if (signal.aborted || typeof raw !== 'string' || raw.length > 600) return null;
-      const result = JSON.parse(raw);
+      let result;
+      if (bridge) {
+        const response = await fetch(bridge.url,{method:'POST',signal,credentials:'omit',redirect:'error',
+          referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-Poker-Session':bridge.key},
+          body:JSON.stringify(data)});
+        result = await response.json();
+        if (!response.ok) return {error:result.error || 'unavailable'};
+      } else {
+        session = await window.LanguageModel.create({ ...config(), signal });
+        if (signal.aborted) { session.destroy(); return null; }
+        const raw = await session.prompt(prompt,{ responseConstraint:schema, signal });
+        if (signal.aborted || typeof raw !== 'string' || raw.length > 600) return null;
+        result = JSON.parse(raw);
+      }
       if (!result || Object.keys(result).length !== Object.keys(choices).length ||
           !Object.entries(choices).every(([k,values]) => values.includes(result[k]))) return null;
       const { options, exercises } = rules[result.source];
@@ -325,5 +349,6 @@
       catch { return null; }
     }
   }
-  window.MentorCore = { dimensions, groups, targets, practice, decision, recent, available, suggest };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { buildRequest };
+  else window.MentorCore = { online:!!bridge, dimensions, groups, targets, practice, decision, recent, available, suggest };
 })();

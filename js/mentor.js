@@ -9,8 +9,12 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
   const active = node => node.isConnected && !!node.closest('.view.active');
-  const unavailable = '本机中文模型不可用。仅展示本地事实和练法。';
-  const failed = '本机解读未完成或无法核实，已保留原练习。';
+  const online = Core.online;
+  const coach = online ? 'GPT-6.3 Astra · medium' : '本机教练';
+  const unavailable = '本机中文模型不可用。使用账号额度请双击「启动 GPT 教练.command」。';
+  const failed = online ? 'GPT 解读未完成或无法核实。请检查网络及教练启动窗口，仍可继续本地练习。' : '本机解读未完成或无法核实，已保留原练习。';
+  const errors = { busy:'正在解读另一项练习，请稍后重试。', login:'请重新登录 ChatGPT 账号后重试。',
+    limit:'本次请求达到使用限制，请稍后重试。可继续本地练习。' };
   const label = (fact) => [
     fact.timed == null ? '计时未知' : fact.timed ? '限时' : '学习',
     fact.timedOut ? '超时' : fact.answered === false ? '未作答' : fact.answered == null ? '作答未知' :
@@ -42,28 +46,34 @@
     });
   }
 
-  // 只检查浏览器是否已有中文模型，不请求下载。授权仅限本次按钮操作。
+  // 展开面板不请求推理。授权仅限本次按钮操作。
   function ask(node, rows, scope, onResult, thought, variant) {
     const slot = node.querySelector('.mn-model');
     if (!rows.length || !slot) return;
-    slot.innerHTML = '<small role="status">正在检查本机中文模型…</small>';
+    slot.innerHTML = '<small role="status"></small>';
     const status = slot.firstChild;
     Core.available().then(ok => {
       if (!status.isConnected) return;
       if (!ok) { status.textContent = unavailable; return; }
       status.textContent = scope === 'review' ? '仅在本机使用当前行动前的公开信息和你的手牌。' :
         '仅在本机使用' + (scope === 'explain' ? '本题与' : '') + '这里的练习信息' + (thought ? '和这次自述' : '') + '。';
+      if (online) {
+        const info = scope === 'review' ? '你的底牌和行动前的公开信息' :
+          (scope === 'explain' ? '本题及' : '') + '所列练习摘录' + (thought ? '和本次想法' : '');
+        status.textContent = coach + '。点击后将' + info + '发送给 OpenAI，使用 ChatGPT 账号的 Codex 额度。';
+      }
       const run = document.createElement('button');
       run.className = 'gold-link mn-ask';
       run.textContent = scope === 'home' ? thought ? '按我的想法重新建议' : '请本机教练建议' : '请本机教练解读';
+      if (online) run.textContent = scope === 'home' ? thought ? '请 GPT 重新建议' : '请 GPT 建议' : '请 GPT 解读';
       slot.append(run);
       run.onclick = async () => {
         if (!active(run) || run.disabled) return;
         run.disabled = true;
-        status.textContent = '正在本机解读，可直接继续练习。';
+        status.textContent = coach + ' 正在解读，可直接继续练习。';
         const result = await Core.suggest(rows,scope,thought,variant);
         if (!active(run)) { run.disabled = false; status.textContent = '已离开原页面，本次解读已取消。'; return; }
-        if (!result) { status.textContent = failed; run.disabled = false; return; }
+        if (!result || result.error) { status.textContent = Object.hasOwn(errors,result?.error) ? errors[result.error] : failed; run.disabled = false; return; }
         onResult(result);
       };
     });
@@ -72,7 +82,7 @@
   function interpretation(result, rows) {
     const { ref, fact } = rows[result.index];
     const reason = fact.mode === 'review' ? '行动前' : fact.topic + (fact.percent ? ' · 约 ' + fact.percent + '% 底池' : '');
-    return `<strong class="accent">本机教练 · ${esc(result.stage)}</strong>
+    return `<strong class="accent">${coach} · ${esc(result.stage)}</strong>
       <p>${esc(result.question)}</p>
       ${ref ? `<button class="mn-source gold-link" data-evidence="${result.index}">依据 · ${esc(reason)} · 第 ${ref.index+1} ${fact.mode === 'contrast' ? '手' : '题'} ›</button>` :
         '<small>依据 · ' + esc(fact.topic) + '</small>'}`;
@@ -80,7 +90,7 @@
 
   function home(node, variant = 'flop') {
     const group = groups[variant];
-    node.innerHTML = `<strong class="accent">本地练习 · ${group.label}</strong>
+    node.innerHTML = `<strong class="accent">${online ? coach : '本地练习'} · ${group.label}</strong>
       <h1>${group.title}</h1><p>${group.purpose}</p>
       <div class="mn-actions">
         <button class="gold-btn" id="start-contrast">练 3 手</button>
@@ -154,7 +164,7 @@
         const note = panel.querySelector('.mn-note');
         note.innerHTML = `<label>你当时怎么想的？
           <textarea rows="3" maxlength="240" placeholder="例如，我觉得他拿小对子也愿意跟大注。"></textarea>
-          </label><small>只在本页保留一次，自述与记录分开。</small>
+          </label><small>想法不存入训练历史。${online ? '点击请求 GPT 建议时才发送。' : '只在本页保留一次。'}</small>
           <div class="mn-actions"><button class="gold-link mn-confirm" disabled>确认想法</button>
           <button class="gold-link mn-cancel">取消</button></div>`;
         const input = note.querySelector('textarea');

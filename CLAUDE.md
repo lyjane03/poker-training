@@ -23,7 +23,7 @@
 | coaching.js | Coaching | 结算页与历史页共用的策略手记、逐街点评展示和只读重答 |
 | equity.js / range.js | Equity / RangeTrainer | 对指定手牌或范围的模拟 / 范围速查与测验 |
 | library.js / history.js / observations.js | Library / History / Observations | 手册搜索、章节跳转 / 历史详情与收藏 / 四维事实 |
-| mentor-core.js / mentor.js | MentorCore / Mentor | 限定可见信息、本机模型可用性与输出校验 / 内嵌练法、引用和解读 |
+| mentor-core.js / mentor.js | MentorCore / Mentor | 限定可见信息、可选 GPT 与本机模型的输入和输出校验 / 内嵌练法、引用和解读 |
 | app.js | App | 四入口、位置示范、续练与工具返回 |
 
 顶栏固定练习、实战、复盘、工具。新增子视图配对 `[data-open]` 与 `section#view-名称`，在 `App.switchView` 注册模块并映射顶栏。独立资源按依赖顺序在 index.html 接线，App 最后执行。练习模块通过 pause、resume、renderHome 协调计时与恢复。RangeTrainer.render 区分 quiz 与 lookup。
@@ -39,7 +39,9 @@
 - 结算页从 `state.reveal` 读取未弃牌座位的底牌。`log()` 同时写滚动日志与手牌日志，`logMeta()` 只写滚动日志。结算消息在 handLog 中只应出现一次。
 - 跨模块跳转使用 `Library.open(chapterId, { returnView, returnLabel })`。先将题库分类映射到有效章节；章节 id 为 starting、position、sizing、gto、exploit、appendix。离开知识库时清除一次性的来源入口。
 
-- 复盘区分限时、提示、独立完成与缺记录。可选本机教练只用界面说明范围内的事实和本次自述，由本人选择是否调用、切换题组。实战只传 `Game.decisionContext` 提供的行动前信息。模型不可用时保留原题解和本地练习，测试替身不能当成真实推理。
+- 复盘区分限时、提示、独立完成与缺记录。可选教练只用界面说明范围内的事实和本次自述，由本人选择是否调用、切换题组。实战只传 `Game.decisionContext` 提供的行动前信息。模型不可用时保留原题解和本地练习，测试替身不能当成真实推理。
+
+- `coach.cjs` 与 `启动 GPT 教练.command` 为可选的 Mac 账号入口。仅接受 ChatGPT 登录，默认 gpt-6.3-astra / medium。复用原文件路径，不改全局配置，不使用 API 密钥，不自动发送记录。浏览器离线入口无此依赖。真实调用测试只用合成材料，并须有使用账号额度的授权。
 
 ## 存档红线
 
