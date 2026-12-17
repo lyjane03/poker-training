@@ -113,7 +113,7 @@ function flushTimers() {
 }
 
 /* ---------- 加载产品代码 ---------- */
-for (const f of ['cards.js', 'range-core.js', 'store.js', 'table.js', 'evidence.js', 'observations.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
+for (const f of ['cards.js', 'range-core.js', 'store.js', 'table.js', 'evidence.js', 'observations.js', 'mentor-core.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   if (f === 'game.js') {
     // 只在隔离 mock 中构造短筹码局面；正式版仍从 100BB 开始，且没有测试状态入口。
@@ -165,9 +165,20 @@ function observeDecision() {
   };
 }
 
-function checkDecision(action, ui) {
+function checkDecision(action, ui, startStacks = [100,100,100,100,100,100]) {
   const ctx = window.Game.decisionContext(action);
   assert.ok(ctx, '新记录必须有可读取的行动前快照');
+  const fact = window.MentorCore.decision(ctx);
+  assert.deepEqual(ctx.seats.map(s => Math.round((s.stack + s.invested)*1e8)/1e8),startStacks);
+  if (startStacks.every(n => n === 100)) {
+    assert.ok(fact, '100 BB 实战的合法行动前信息应能用于主动复盘');
+    assert.equal(fact.pot, ctx.pot);
+    assert.deepEqual(fact.board,ctx.board);
+    assert.equal(fact.callCost,ctx.callCost);
+  } else {
+    // 专测非标准起始筹码下的短跟规则，不能作为本产品每人 100 BB 的实战证据。
+    assert.equal(fact, null);
+  }
   assert.equal(ctx.position, ui.position);
   const rounded = n => Math.round(n * 10) / 10;
   for (const key of ['stack', 'bet', 'pot', 'callCost']) assert.equal(rounded(ctx[key]), ui[key], `${key} 与提交前界面不符`);
@@ -336,7 +347,7 @@ function checkSnapshotFixtures() {
   assert.match(currentTableHTML, /还差 9 BB.*后手只能跟注 4 BB/);
   interactive.find(e => e.dataset.act === 'call').click();
   const shortAction = short.results[0].reviews[0].action;
-  const shortCtx = checkDecision(shortAction, shortUI);
+  const shortCtx = checkDecision(shortAction, shortUI, [7,100,100,100,100,12]);
   assert.equal(shortCtx.toCall, 9);
   assert.equal(shortCtx.callCost, 4);
   assert.equal(shortCtx.stack, 4);
@@ -603,7 +614,7 @@ function checkSnapshotStorage() {
   console.log(`500 条混合代表记录（五类各100条，非真实比例）：UTF-8 主键 ${Buffer.byteLength(mixedJSON)} 字节，旧格式 ${Buffer.byteLength(mixedLegacyJSON)} 字节，新增 ${Buffer.byteLength(mixedJSON) - Buffer.byteLength(mixedLegacyJSON)} 字节；UTF-16 主备合计约 ${mixedJSON.length * 4} 字节。`);
 }
 checkSnapshotStorage();
-console.log(`随机对局 ${checkedDecisions} 次行动的界面与行动前快照逐项吻合。`);
+console.log(`随机对局 ${checkedDecisions} 次行动的界面、行动前快照与教练事实逐项吻合。`);
 
 console.log(`\n=== 结果：${rounds} 场中 ${finished} 场正常结束，${stuck} 场卡死 ===`);
 process.exit(stuck ? 1 : 0);

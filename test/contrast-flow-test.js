@@ -7,7 +7,7 @@ const {withBrowser} = require('./browser');
 const out = process.argv[2];
 
 async function verify(width,height) {
-  await withBrowser(async ({c,click,key,evaluate,shot,navigateTrainer,resize})=>{
+  await withBrowser(async ({c,click,key,evaluate,shot,navigateTrainer,resize,until})=>{
     await resize(width,height);
     await navigateTrainer();
     const active = '.view.active';
@@ -81,6 +81,12 @@ async function verify(width,height) {
     await control('[data-review="1"]');
     assert.deepEqual((await table()).board,boards[1]);
     assert.match(await text(),/4\.5 BB/);
+    await control('.mn-inline summary');
+    await until('!!document.querySelector(".view.active .mn-body p")');
+    assert.equal(await evaluate('document.querySelectorAll(".view.active .mn-entry").length'),2,
+      '第二手已是当前依据，只应附上另外两手');
+    assert.equal(await evaluate('!!Contrast.question("contrast-flop-1-x")'),false);
+    await shot('second-hand-'+width,false);
     assert.deepEqual(await evaluate(storage),after);
     if (out) fs.writeFileSync(path.join(out,'contrast-'+width+'.json'),JSON.stringify({before,after},null,2));
     console.log(width,'示范、工具返回、暂停重开、数字键与点选、三手总结、第二手回看及主备验证通过');
