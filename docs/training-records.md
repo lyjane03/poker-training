@@ -10,6 +10,16 @@
 | `range` 范围测验 | avgScore、count、good | posKey、actionKey、score、precision、recall。后两项保存为整数百分比。 |
 | `game` 六人桌 | score、hands、totalDelta、goodActions、badActions | 每手一项，含 handNo、result、heroDelta、heroHand、heroPos、board、players、reviews、score、handLog |
 
+## V2 的兼容字段和依据
+
+上表列出沿用的五种类型。新组由 [Evidence.commit](../js/evidence.js) 附加 `v: 2`，并以开始时创建的 `sessionId` 调用 `Store.add` 去重。重试同一组不重复入库。复练生成新编号，历史明细保持原样。整组的版本号与实战行动快照各自独立。
+
+- `Evidence.read` 按题或逐手决定读取。引用 `{sessionId,index,decision}` 使用从零开始的明细与点评下标，普通题的 decision 为空。旧记录可用原 id 定位。计时标记 timed 可取整组值，answered、timedOut、hintUsed、elapsedMs 分别记录有无选择、是否超时、是否用提示和有效作答毫秒。缺失项为未知。暂停、切工具和页面隐藏期间不计时。
+- 题库、听牌和场景保存原始顺序中的 chosenIndex、bestIndex、两个选项文案、显示顺序 order 及速度奖励 bonus。听牌增加 hole、board、values 和适用的底池、对手下注条件。范围补充 rangeKey、selected、extra、miss，查看正在作答的同一基准表记为提示。题目可用时从历史复练，只有旧题号时标为练当前版本，不推测未记录的牌面。
+- 对照组沿用 drill，cat 为 contrast。groupId、variant、pairIndex、condition 标识练习组、变式、组内原序和变化条件。保存 hole、board、position、stack、pot、opponent 及 chosen、paid、total、best、bestPaid。这类题在本街未投入，追加和加到相同。超时未作答的金额为空，过牌为零。实战按下文处理。
+- 复盘的四项观察仅纳入当前时间窗内有可定位证据的 V2 练习。分开统计同主题的计时条件和作答状态。限时题同时可用于限时和所属主题，两者不相加。历史最高分仍只服务题库掌握情况。实战另看单次行动前信息。
+- 内嵌教练首页取近 30 天最多六项练习摘录。用户补充只在当前面板展示，不存档。实战解读仅取行动前允许公开的字段和自己的底牌。模型可选教学阶段、问题和练法，引用需在本次输入内，不能改下注金额、替用户行动或写入历史。
+
 ## 六人桌和旧记录
 
 - 单手结算页用 `state.reveal` 显示仍在局中座位的两张具体底牌。存档里的 `heroHand` 是简写（如 AKs），`board` 是以空格分隔的公共牌字符串。每个 `players` 元素含 name、style、folded、notation 和 categoryName；已弃牌座位的后两项为空。
@@ -72,6 +82,14 @@ const answeredLesson = Game.reviewDecision(ctx, { type: 'raise', paid: 9 });
 
 主键为 `poker_trainer_records_v1`，同来源的备份键为 `poker_trainer_records_v1_backup`。成功写主键后，程序尝试将同一份数组写入备份。主键缺失、JSON 损坏或值不是数组时，读取逻辑会尝试从非空备份恢复。有效的空数组表示记录已清空。
 
-历史页的清空操作会将两份记录都写为空数组。备份用于同一浏览器来源下的恢复，跨来源迁移仍是待开发功能。
+主记录或备份无法更新会分别显示提示。历史和备份都无法安全读取时停止追加。主记录写入成功、备份更新失败时保留主记录并提示备份风险。
+
+额外使用三个独立键，均在同一浏览器、同一来源生效。
+
+- `poker_trainer_draft_v1` 保留一组未完成练习、选项顺序、进度与有效用时。实战不保存进行中草稿。
+- `poker_trainer_favorites_v1` 只存定位引用。组内标记在结算保存后生效。记录被裁剪后提示过期，允许手动移除引用。
+- `poker_trainer_preferences_v1` 保存是否看过位置示范等偏好。
+
+用户在历史页手动确认清空时，将两份记录都写为空数组，成功后清除收藏，保留草稿和偏好。备份用于同一浏览器来源下的恢复，跨来源迁移仍是待开发功能。
 
 实现入口为[存储模块](../js/store.js)、[对局结算](../js/game.js)与[复盘详情](../js/history.js)。
