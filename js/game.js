@@ -97,7 +97,7 @@
       board: [],
       street: 'preflop',
       handLog: [],
-      heroActions: [], actionHistory: [], keyDecision: null,
+      heroActions: [], actionHistory: [], keyDecision: null, hints:new Set(),
       handOver: false, busy: false,
       dealtIdx: null
     });
@@ -1000,7 +1000,9 @@
 
   /* ================= 手/场 结束 ================= */
   function finishHand(resultText, heroDelta) {
-    const reviews = state.heroActions.map(a => ({ ...reviewAction(a), action: a, answered:true, timedOut:false, hintUsed:false }));
+    const reviews = state.heroActions.map((a,i) => ({
+      ...reviewAction(a), action:a, answered:true, timedOut:false, hintUsed:!!state.hints?.has(i)
+    }));
     if (state.keyDecision && !reviews[state.keyDecision.index].level) reviews[state.keyDecision.index].body += ' ' + state.keyDecision.clue;
     const scoreMap = { good: 100, mixed: 60, bad: 20 };
     const score = reviews.length
@@ -1102,7 +1104,7 @@
         idx:s.idx, name:s.name, position:shortPos(s.idx),
         styleName:s.style ? strategy.profiles[s.style].name : '',
         folded:s.folded, allIn:!showdown && s.allIn, stack:s.stack, bet:showdown ? 0 : s.bet,
-        action:showdown ? state.reveal[s.idx]?.categoryName : s.lastAction || (s.allIn ? '' : '待行动'),
+        action:showdown ? state.reveal[s.idx]?.categoryName : s.lastAction || (s.allIn || s.idx === state.toAct ? '' : '待行动'),
         hole:showdown ? state.reveal[s.idx]?.hole : undefined
       }))
     });
@@ -1125,6 +1127,20 @@
     });
   }
 
+  // 玩家主动展开时只展示价格与牌张计算，任何策略判断留到结算后。
+  function hintText(cost) {
+    const pot = potTotal();
+    const risk = cost < toCallOf(0) || activePlayers().some(s=>s.allIn);
+    let text = risk ? '存在全下或短跟，可赢金额需按底池分层计算。' :
+      `若无人再投入且没有抽水，跟注后的底池为 ${money(pot+cost)}，打平所需胜率为 ${num(cost)} ÷ ${num(pot+cost)} ≈ ${pctText(cost/(pot+cost))}。`;
+    const draw = PC.countOuts(state.seats[0].hole,state.board);
+    if (draw?.outs) {
+      const unseen = 50 - state.board.length;
+      text += `听花与听顺合计 ${draw.outs} 张补牌。下一张命中概率为 ${draw.outs} ÷ ${unseen} ≈ ${pctText(draw.outs/unseen)}，不等于摊牌胜率。`;
+    }
+    return text;
+  }
+
   function render() {
     if (!state || state.handOver) return;
     const hero = state.seats[0], actor = state.seats[state.toAct];
@@ -1134,17 +1150,34 @@
     const ctx = myTurn && { ...choices, street:state.street, toCall:toCallOf(0), bet:hero.bet, stack:hero.stack };
     const info = myTurn ? window.Coaching.priceText(ctx) :
       hero.folded ? '你已弃牌，等待本手结束。' : hero.allIn ? '你已全下，等待本手结束。' : '轮到你时会显示可选操作。';
+    const hint = myTurn && state.board.length >= 3 && choices.callCost > 0;
     const panel = window.TableView.panel({
       eyebrow:progress,
       title:myTurn ? '轮到你了，怎么打？' : `${actor.name} · ${shortPos(actor.idx)} 行动中`,
       description:info,
       bodyHtml:myTurn ? window.Coaching.controls(ctx, true) : '',
-      footerHtml:myTurn ? `${markButton(state.heroActions.length, true)}<span>数字键选择</span>` : ''
+      footerHtml:myTurn ? `${markButton(state.heroActions.length, true)}${hint ?
+        '<button type="button" class="gold-link" id="play-hint" aria-expanded="false">看底池赔率</button><p class="play-hint" hidden></p>' :
+        '<span>数字键选择</span>'}` : ''
     });
     $('#game-table').innerHTML = `<div class="club-table play-live">${window.TableView.layout(tableFelt(),panel)}</div>`;
     if (!myTurn) return;
 
     bindMarks();
+    if (hint) {
+      const toggle = $('#play-hint'), body = $('#game-table .play-hint');
+      const index = state.heroActions.length;
+      toggle.addEventListener('click', () => {
+        if (body.hidden) {
+          state.hints.add(index);
+          body.textContent = hintText(choices.callCost);
+        }
+        body.hidden = !body.hidden;
+        toggle.setAttribute('aria-expanded',String(!body.hidden));
+        toggle.textContent = body.hidden ? '看底池赔率' : '收起底池赔率';
+        if (!body.hidden) body.scrollIntoView({block:'nearest'});
+      });
+    }
     const input = $('#raise-amt');
     if (choices.legal.raise) {
       const update = () => window.Coaching.updateAmount(ctx, input, $('#play-total'));

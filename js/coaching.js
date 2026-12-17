@@ -68,6 +68,7 @@
 
   function raiseTitle(ctx, paid) {
     const name = ctx.toCall || ctx.street === 'preflop' ? '加注到' : '下注';
+    if (!paid) return name === '加注到' ? '加注' : name;
     return paid > ctx.toCall && paid <= ctx.stack ? `${name} ${bb(ctx.bet + paid)}${paid === ctx.stack ? '（全下）' : ''}` : name;
   }
 
@@ -105,7 +106,7 @@
   function reviewTable(ctx) {
     const seats = ctx.seats.map(s=>{
       const previous = ctx.history.findLast(a=>a.idx===s.idx && a.street===ctx.street);
-      return { ...s, action:!previous && s.allIn ? '' : actionText(previous, ctx.history) };
+      return { ...s, action:!previous && (s.allIn || s.idx === 0) ? '' : actionText(previous, ctx.history) };
     });
     const log = ctx.history.map(a=>`${street(a.street)} · ${a.position} ${actionText(a, ctx.history)}`);
     return window.TableView.render({
@@ -198,7 +199,7 @@
       if (!btn) return;
       const d = btn.dataset;
       if (d.coachLib !== undefined) {
-        ev.stopPropagation(); close();
+        ev.stopPropagation();
         window.Library.open(d.coachLib, options);
         return;
       }
