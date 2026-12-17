@@ -11,9 +11,9 @@
   const active = node => node.isConnected && !!node.closest('.view.active');
   const online = Core.online;
   const coach = online ? 'GPT-6.3 Astra · medium' : '本机教练';
-  const unavailable = '本机中文模型不可用。使用账号额度请双击「启动 GPT 教练.command」。';
-  const failed = online ? 'GPT 解读未完成或无法核实。请检查网络及教练启动窗口，仍可继续本地练习。' : '本机解读未完成或无法核实，已保留原练习。';
-  const errors = { busy:'正在解读另一项练习，请稍后重试。', login:'请重新登录 ChatGPT 账号后重试。',
+  const unavailable = '本机中文模型不可用。使用账号教练请打开「德扑训练室」应用。';
+  const failed = online ? 'GPT 解读未完成或无法核实。请检查网络，你仍可继续本地练习。' : '本机解读未完成或无法核实，已保留原练习。';
+  const errors = { missing:'未找到 ChatGPT 桌面端。你可以继续离线练习。', busy:'正在解读另一项练习，请稍后重试。', login:'请重新登录 ChatGPT 账号后重试。',
     limit:'本次请求达到使用限制，请稍后重试。可继续本地练习。' };
   const label = (fact) => [
     fact.timed == null ? '计时未知' : fact.timed ? '限时' : '学习',
@@ -90,11 +90,11 @@
 
   function home(node, variant = 'flop') {
     const group = groups[variant];
-    node.innerHTML = `<strong class="accent">${online ? coach : '本地练习'} · ${group.label}</strong>
+    node.innerHTML = `<strong class="accent">${online && !Core.desktop ? coach : '本地练习'} · ${group.label}</strong>
       <h1>${group.title}</h1><p>${group.purpose}</p>
       <div class="mn-actions">
         <button class="gold-btn" id="start-contrast">练 3 手</button>
-        <button class="gold-link" id="mentor-why">为什么练这组？</button>
+        <button class="gold-link" id="mentor-why">${Core.desktop ? 'AI 教练' : '为什么练这组？'}</button>
         <button class="gold-link" id="another">换一个</button>
         <button class="gold-link" id="mentor-skip">跳过</button>
       </div>`;
@@ -179,7 +179,7 @@
   }
 
   function inline(node, title, scope, fact, dimension, days, current) {
-    node.innerHTML = `<details class="mn-inline"><summary>${title}</summary><div class="mn-body"></div></details>`;
+    node.innerHTML = `<details class="mn-inline"><summary>${Core.desktop ? 'AI 教练 · ' : ''}${title}</summary><div class="mn-body"></div></details>`;
     const drawer = node.firstChild;
     drawer.ontoggle = () => {
       if (!drawer.open || !active(drawer)) return;

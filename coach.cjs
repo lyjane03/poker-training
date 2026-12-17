@@ -109,7 +109,23 @@ function launch(run = infer) {
   });
 }
 
-if (require.main === module) {
+// 桌面模式每次点击只启动一个短任务。通过匿名管道收发，不开端口或浏览器。
+async function embedded() {
+  const controller = new AbortController();
+  process.once('SIGTERM',()=>controller.abort());
+  try {
+    const task = parse(fs.readFileSync(0,'utf8'));
+    const result = await infer(task,controller.signal);
+    process.stdout.write(JSON.stringify(result));
+  } catch (error) {
+    const reason = ['login','limit'].includes(error.message) ? error.message : 'unavailable';
+    process.stdout.write(JSON.stringify({error:reason}));
+  }
+}
+
+if (require.main === module && process.argv[2] === '--embedded') {
+  embedded();
+} else if (require.main === module) {
   if (!chatGPT()) {
     console.error('请先在 ChatGPT 桌面端登录 ChatGPT 账号，再重新启动。离线练习可直接打开 index.html。');
     process.exitCode = 1;

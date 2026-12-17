@@ -260,12 +260,14 @@
     history.replaceState(null,'',location.href.split('#')[0]);
     return { url:'http://127.0.0.1:'+match[1]+'/coach', key:match[2] };
   }
-  const bridge = connection();
+  // 桌面应用用内置消息通道。请求和回复沿用同一套证据及枚举校验。
+  const native = typeof window !== 'undefined' && window.webkit?.messageHandlers?.pokerCoach;
+  const bridge = native ? null : connection();
   const config = () => ({
     expectedInputs:[{ type:'text', languages:['zh'] }], expectedOutputs:[{ type:'text', languages:['zh'] }]
   });
   async function available(timeout = 2500) {
-    if (bridge) return true;
+    if (native || bridge) return true;
     let timer;
     try {
       const status = await Promise.race([
@@ -310,7 +312,7 @@
     return { prompt, schema, choices, rules, data };
   }
 
-  async function suggest(rows, scope, thought, variant, timeout = bridge ? 70000 : 12000) {
+  async function suggest(rows, scope, thought, variant, timeout = native || bridge ? 70000 : 12000) {
     if (!rows.length) return null;
     const { prompt, schema, choices, rules, data } = request(rows,scope,thought,variant);
     const controller = new AbortController();
@@ -319,7 +321,10 @@
     async function run() {
       if (!await available() || signal.aborted) return null;
       let result;
-      if (bridge) {
+      if (native) {
+        result = await native.postMessage(JSON.parse(JSON.stringify(data)));
+        if (result?.error) return { error:result.error };
+      } else if (bridge) {
         const response = await fetch(bridge.url,{method:'POST',signal,credentials:'omit',redirect:'error',
           referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json','X-Poker-Session':bridge.key},
           body:JSON.stringify(data)});
@@ -350,5 +355,5 @@
     }
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = { buildRequest };
-  else window.MentorCore = { online:!!bridge, dimensions, groups, targets, practice, decision, recent, available, suggest };
+  else window.MentorCore = { online:!!(native || bridge), desktop:!!native, dimensions, groups, targets, practice, decision, recent, available, suggest };
 })();
