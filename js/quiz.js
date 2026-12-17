@@ -181,5 +181,5 @@
     view:'quiz', type:'quiz', name:'题库训练', key:d => d.qid, question,
     repeat: (keys, timed, settings) => settings ? startSession(settings, timed) : flow.start(keys, { timed })
   });
-  window.Quiz = { renderHome, pause:flow.pause, resume:flow.resume };
+  window.Quiz = { question, renderHome, pause:flow.pause, resume:flow.resume };
 })();

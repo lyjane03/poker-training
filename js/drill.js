@@ -272,5 +272,5 @@
     },
     repeat: (keys, timed, filters) => filters ? startSession(filters, timed) : flow.start(keys, { timed })
   });
-  window.Drill = { renderHome, pause:flow.pause, resume:flow.resume };
+  window.Drill = { question, renderHome, pause:flow.pause, resume:flow.resume };
 })();

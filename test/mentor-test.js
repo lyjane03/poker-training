@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const window = {};
 const sandbox = vm.createContext({ window, Practice:{create:() => ({})}, AbortController, setTimeout, clearTimeout });
-for (const f of ['cards','range-core','evidence','contrast','game-strategy','game','mentor-core']) {
+for (const f of ['cards','range-core','evidence','questions','quiz','drill','contrast','game-strategy','game','mentor-core']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../js',f+'.js'),'utf8'),sandbox);
 }
 const C = window.MentorCore;
@@ -31,6 +31,20 @@ const records = [
   {...record('drill',[base],'old'),v:1},
   {...record('drill',[base],'expired'),ts:now-31*86400000}
 ];
+const fake = {qid:'fake',category:'test'};
+assert.equal(C.practice(fake),null);
+assert.equal(C.practice({id:'fake',cat:'odds'}),null);
+assert.equal(C.recent([record('quiz',[fake],'fabricated')]).length,0);
+for (const q of [...window.QuizData.QUESTIONS.map(item=>window.Quiz.question(item.id)),window.Drill.question('dr-pf-01')]) {
+  const best = q.options.reduce((a,b)=>a.score >= b.score ? a : b);
+  const chosen = q.options[0];
+  const detail = {...state,...q.detail,...q.selection(chosen,best),chosenIndex:0,chosenLabel:chosen.label,
+    bestIndex:q.options.indexOf(best),bestLabel:best.label};
+  assert.ok(C.practice(detail),q.title);
+  assert.equal(C.practice({...detail,chosenLabel:'下注 980 BB'}),null);
+  assert.equal(C.practice({...detail,board:['XX']}),null);
+  assert.ok(C.practice({...detail,answered:false,timedOut:true,chosen:null,chosenLabel:null,chosenIndex:null}));
+}
 const before = JSON.stringify(records);
 const rows = C.recent(records,null,30,now);
 assert.equal(rows.length,6);

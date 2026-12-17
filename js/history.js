@@ -364,7 +364,10 @@
     if (r.type === 'quiz' && window.QuizData?.QUESTIONS.some(q=>q.id === d.qid)) return 'quiz';
     if (r.type === 'draw' && items(d.hole).length === 2 && [3,4].includes(items(d.board).length) &&
         items(d.values).length && (d.type !== 'odds' || (d.pot > 0 && d.bet > 0))) return 'draws';
-    if (r.type === 'drill' && d.id) return d.cat === 'contrast' ? 'contrast' : 'drill';
+    if (r.type === 'drill' && d.id) {
+      const contrast = d.cat === 'contrast';
+      if ((contrast ? window.Contrast : window.Drill)?.question(d.id)) return contrast ? 'contrast' : 'drill';
+    }
     if (r.type === 'range') {
       const {posKey:p,actionKey:a} = d;
       if (p === 'UTG' && ['call','3bet'].includes(a) || p === 'BB' && ['open','call3bet'].includes(a)) return;

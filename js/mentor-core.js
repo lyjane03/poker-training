@@ -38,7 +38,24 @@
       d.chosenLabel === choice.label && d.paid === choice.paid && d.total === choice.paid;
   }
 
+  // 固定题按题号和原始选项核验，题库更新后无法对应的明细只留在历史里。
+  function validFixed(d) {
+    const quiz = d.qid != null;
+    const q = quiz ? window.Quiz.question(d.qid) : window.Drill.question(d.id);
+    if (!q || !Object.entries(q.detail).every(([key,value]) => Array.isArray(value)
+      ? Array.isArray(d[key]) && value.length === d[key].length && value.every((v,i) => v === d[key][i])
+      : value === d[key])) return false;
+    const best = q.options.reduce((a,b) => a.score >= b.score ? a : b);
+    const choice = Number.isInteger(d.chosenIndex) ? q.options[d.chosenIndex] : null;
+    if (d.bestIndex !== q.options.indexOf(best) || d.bestLabel !== best.label ||
+        d.best !== (quiz ? best.key : best.label)) return false;
+    if (d.answered === false) return d.chosenIndex == null && d.chosen == null && d.chosenLabel == null;
+    return d.answered === true && d.timedOut !== true && !!choice &&
+      d.chosenLabel === choice.label && d.chosen === (quiz ? choice.key : choice.label);
+  }
+
   function practice(d, timed = d.timed) {
+    if ((d.qid != null || (d.id != null && d.cat !== 'contrast')) && !validFixed(d)) return null;
     const fact = {
       dimension:'strategy', timed:bool(timed), hintUsed:bool(d.hintUsed), answered:bool(d.answered),
       timedOut:bool(d.timedOut), elapsedMs:amount(d.elapsedMs) ? d.elapsedMs : null
@@ -67,6 +84,7 @@
     } else {
       if (['outs','rule','odds'].includes(d.type)) fact.dimension = 'math';
       fact.mode = fact.dimension === 'math' ? 'draws' : d.qid ? 'quiz' : 'drill';
+      if (fact.mode === 'drill' && !d.id) return null;
       fact.topic = text(d.category) || topics[d.type] || topics[d.cat];
       if (typeof fact.topic !== 'string') return null;
       if (d.answered) fact.choice = text(d.chosenLabel);
