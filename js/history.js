@@ -121,14 +121,14 @@
 
     return `
       <div class="panel h-chart">
-        <h2>训练诊断</h2>
+        <div class="h-tools"><h2>训练诊断</h2><button class="btn" id="h-filter-link">返回筛选 ↑</button></div>
         <p class="sub">按上方筛选统计，含借助提示的作答。题库和范围低于 80 分计一次失误，听牌和场景沿用当时的判断。实战按街统计，部分合理计半次。</p>
-        <p class="sub">${Object.entries(TYPE_CN).map(([type,label])=>{
+        <p class="sub h-means">${Object.entries(TYPE_CN).map(([type,label])=>{
           const sub = seq.filter(r=>r.type===type);
           if (!sub.length) return '';
           const avg = Math.round(sub.reduce((sum,r)=>sum + recordScore(r),0)/sub.length);
-          return label + ' ' + sub.length + ' 组 · 均分 ' + avg;
-        }).filter(Boolean).join('　')}</p>
+          return `<span>${label} ${sub.length} 组 · 均分 ${avg}</span>`;
+        }).filter(Boolean).join('')}</p>
         ${trend}
         <div class="diag-grid">
           ${catRows.length ? `<div class="diag-box"><h3>题库 · 按主题错误率</h3>${barRows(catRows)}</div>` : ''}
@@ -151,23 +151,21 @@
 
   function renderTrend(seq) {
     // 最近 20 条成绩折线
-    const pts = seq.slice(-20).map((r, i, arr) => ({ score: recordScore(r), type: r.type, i, n: arr.length }));
+    const pts = seq.slice(-20).map(r => ({score:recordScore(r),type:r.type}));
     if (!pts.length) return '';
-    const W = 640, H = 120, PAD = 26;
-    const x = i => PAD + (pts.length === 1 ? (W - PAD * 2) / 2 : i * (W - PAD * 2) / (pts.length - 1));
-    const yy = v => PAD + (100 - v) / 100 * (H - PAD * 2);
-    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${yy(p.score).toFixed(1)}`).join(' ');
+    // 坐标随容器缩放，刻度和圆点的像素尺寸固定，窄屏也能辨认。
+    const x = i => (pts.length === 1 ? 54 : 11 + 85 * i / (pts.length - 1)) + '%';
+    const y = v => 90 - Math.max(0,Math.min(v,100)) * .8 + '%';
     const colorOf = t => t === 'quiz' ? '#175cd3' : t === 'game' ? '#0e7a46' : t === 'range' ? '#7c3aed' : t === 'drill' ? '#d97706' : '#b54708';
     return `
       <div class="trend-wrap">
         <h3 style="font-size:14px;margin-bottom:6px">最近 ${pts.length} 次训练成绩走势</h3>
-        <svg viewBox="0 0 ${W} ${H}" class="trend-svg" preserveAspectRatio="none">
-          <line x1="${PAD}" y1="${yy(80)}" x2="${W - PAD}" y2="${yy(80)}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
-          <line x1="${PAD}" y1="${yy(55)}" x2="${W - PAD}" y2="${yy(55)}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
-          <text x="2" y="${yy(80) + 4}" font-size="10" fill="#9ca3af">80</text>
-          <text x="2" y="${yy(55) + 4}" font-size="10" fill="#9ca3af">55</text>
-          <path d="${line}" fill="none" stroke="#94a3b8" stroke-width="2"/>
-          ${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${yy(p.score).toFixed(1)}" r="4" fill="${colorOf(p.type)}"><title>${esc(TYPE_CN[p.type])} ${p.score} 分</title></circle>`).join('')}
+        <svg class="trend-svg" role="img" aria-label="从早到晚，${pts.map(p=>esc(TYPE_CN[p.type])+' '+p.score+' 分').join('，')}">
+          ${[80,55].map(n=>`<line x1="11%" y1="${y(n)}" x2="96%" y2="${y(n)}" stroke="#d6ddee" stroke-dasharray="4 4"/>
+            <text x="4" y="${y(n)}" dy="4" font-size="12" fill="var(--text-dim)">${n}</text>`).join('')}
+          ${pts.slice(1).map((p,i)=>`<line x1="${x(i)}" y1="${y(pts[i].score)}" x2="${x(i+1)}" y2="${y(p.score)}"
+            stroke="#8794af" stroke-width="2"/>`).join('')}
+          ${pts.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.score)}" r="4" fill="${colorOf(p.type)}"><title>${esc(TYPE_CN[p.type])} ${p.score} 分</title></circle>`).join('')}
         </svg>
         <div class="trend-legend">
           <span><i style="background:#175cd3"></i>题库</span>
@@ -187,7 +185,6 @@
 
   function render({favorites=false,ref} = {}) {
     const records = Store.loadAll();
-
     const panel = $('#history-panel');
     panel.onclick = null;
     if (favorites) return showFavorites(panel,records);
@@ -289,8 +286,10 @@
       (!filter.from || Number.isFinite(r.ts)) &&
       (!mode || mode === 'all' || mode === (r.timed === true ? 'on' : r.timed === false ? 'off' : 'unknown')));
     const list = $('#h-list');
+    $('#h-heading').textContent = '历史记录 · ' + records.length + ' 条';
     $('#h-stats-link').hidden = !records.length;
     $('#h-stats').innerHTML = renderStats(records);
+    if (records.length) $('#h-filter-link').onclick = () => jump($('#h-heading'));
     if (!records.length) {
       list.innerHTML = '<div class="empty">暂无符合条件的记录。完成一组练习或查看实战总结后，记录会出现在这里。</div>';
       return;
@@ -387,7 +386,7 @@
     const state = Observations.status(row);
     const parts = [state === '信息不全' ? '独立作答情况未知' : state];
     if (row.hintUsed && state !== '用过提示') parts.push('用过提示');
-    if (row.elapsedMs != null) parts.push((row.elapsedMs / 1000).toFixed(1) + ' 秒');
+    if (row.elapsedMs != null) parts.push(row.elapsedMs < 100 ? '不足 0.1 秒' : (row.elapsedMs / 1000).toFixed(1) + ' 秒');
     return parts.join(' · ');
   }
 
@@ -395,6 +394,7 @@
     if (r.type === 'range') return `${esc(d.posKey)} · ${esc(RANGE_ACT_CN[d.actionKey] || d.actionKey)}`;
     if (r.type === 'draw') return `${esc({outs:'数补牌',rule:'算胜率',odds:'赔率决策'}[d.type] || d.type)} · ${esc(STREET_CN[d.street] || '街道未知')}`;
     if (r.type === 'quiz') return `${esc(d.category)} · ${esc(d.title)}${[1,2,3].includes(d.difficulty) ? ' · ' + '★'.repeat(d.difficulty) : ''}`;
+    if (d.cat === 'contrast') return esc(d.title);
     return `${esc(DRILL_CAT_CN[d.cat] || d.cat)} · ${esc(d.title)}`;
   }
 
@@ -419,7 +419,7 @@
       ${d.hole || d.board ? `<div class="h-cards"><span>${cardGroup(d.hole)}</span><span>${cardGroup(d.board)}</span></div>` : ''}
       ${d.opponent ? `<p>对手 · ${esc(d.opponent)}</p>` : ''}
       ${Number.isFinite(d.pot) ? `<p>${d.bet ? '原' : ''}底池 ${esc(d.pot)} BB${d.bet ? ' · 对手下注 ' + esc(d.bet) + ' BB' : ''}</p>` : ''}
-      ${chosen || best ? `<p>你的选择　<b>${esc(chosen || '未记录')}</b>　题目建议　<b>${esc(best || '未记录')}</b></p>` : ''}
+      ${chosen || best ? `<p class="h-comparison"><span>你的选择　<b>${esc(chosen || '未记录')}</b></span><span>题目建议　<b>${esc(best || '未记录')}</b></span></p>` : ''}
       ${d.theory ? `<p class="r-theory">${esc(d.theory)}</p>` : ''}`;
   }
 
