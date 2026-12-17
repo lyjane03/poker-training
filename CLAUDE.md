@@ -5,7 +5,7 @@
 - 训练器使用原生 HTML、CSS、JavaScript，必须支持双击 `index.html` 离线运行。保持零依赖、零构建。
 - 浏览器脚本使用 IIFE，每个文件通过 `window` 暴露一个命名空间。实际加载顺序见 [index.html](index.html)。`cards.js` 与 `range-core.js` 先于消费它们的模块，数据与存储先于各视图，`app.js` 最后执行。
 - 中文界面，使用 Unicode 花色（♠♥♦♣）。样式遵循 [css/style.css](css/style.css) 的浅色主题、圆角和轻阴影；新增颜色优先复用 `:root` 的品牌绿、琥珀色和红色变量。改牌桌或操作栏时检查 720px 及以下布局。
-- 本文件是项目规则正文，`AGENTS.md` 是指向本文件的相对软链接。使用方法见 [README](README.md)。
+- 本文件是项目规则正文，`AGENTS.md` 是指向本文件的相对软链接。使用方法和后续计划见 [README](README.md)。
 
 ## 模块与入口
 
@@ -16,7 +16,9 @@
 | questions.js / library-data.js | QuizData / LibraryData | 策略题与分类 / 手册章节与正文 |
 | store.js | Store | 存档、备份恢复、查询与统计 |
 | quiz.js / draws.js / drill.js | Quiz / Draws / Drill | 策略题与错题本 / 随机听牌题 / 固定场景决策 |
-| game.js | Game | 六人桌位置环、下注轮、AI、分池、结算与逐条点评 |
+| game-strategy.js | GameStrategy | 六人桌对手牌风、阵容与行动决策 |
+| game.js | Game | 六人桌位置环、下注轮、分池、结算与决策评价 |
+| coaching.js | Coaching | 结算页与历史页共用的策略手记、逐街点评展示和只读重答 |
 | equity.js / range.js | Equity / RangeTrainer | 对指定手牌或范围的模拟 / 范围速查与测验 |
 | library.js / history.js | Library / History | 手册搜索、章节跳转 / 历史详情与诊断 |
 | app.js | App | 标签切换与首次渲染 |
@@ -45,7 +47,3 @@
 1. 对修改的脚本运行 `node --check js/<文件名>.js`。
 2. 引擎变更须核对同花顺、A2345、平分底池与听牌去重等边界。多人桌和点评的现有回归命令及覆盖范围见 [README](README.md)。
 3. 浏览器直开首页，依次完成题库、听牌及自由练习，检查单手点评、亮牌，并在整场总结后进入历史复盘查看趋势与失误分布。
-
-## 尚未实现的方向
-
-已有待办包括 ICM 与锦标赛训练、训练记录 JSON 导入导出、可选音效与操作反馈，以及有英文需求时的界面文案抽离。[六人桌体验优化方案](docs/game-table-ux-optimization.md)单列设计与验收条件。

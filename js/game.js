@@ -21,6 +21,12 @@
   const START_STACK = 100;           // 每手重置 100BB
   const SB_AMOUNT = 0.5;
   const BB_AMOUNT = 1;
+  const SIZE_PRESETS = [0.5, 0.66, 1, 1.5];
+  // 快照 v1 的固定编码，不受未来牌风概率或展示名称变化影响。
+  const SNAP_POSITIONS = ['BTN', 'SB', 'BB', 'UTG', 'MP', 'CO'];
+  const SNAP_STYLES = ['standard', 'tight', 'loose', 'station'];
+  const SNAP_ACTIONS = ['blind', 'fold', 'check', 'call', 'raise'];
+  const SNAP_FOLDED = 1, SNAP_ALL_IN = 2, SNAP_PENDING = 4;
 
   let state = null;
 
@@ -37,9 +43,17 @@
   function renderHome() {
     const s = window.Store.stats();
     $('#game-home').innerHTML = `
-      <div class="panel">
-        <h2>自由练习模式</h2>
-        <p class="sub">6-max 多人实战桌：五名对手的牌风整场固定。每手结束后，系统逐条点评你的每个决策并引用对应策略理论；所有摊牌手牌都会公开供复盘学习。筹码以 BB 计，每手重置为 100BB，庄家（按钮）逐手轮换。</p>
+      <div class="club-welcome">
+        <div>
+          <div class="club-eyebrow">自由练习 · 六人现金桌</div>
+          <h2>从一手牌开始练习</h2>
+          <p>小盲 0.5 / 大盲 1 BB · 每手起始筹码 100 BB<br>五名对手的牌风整场固定，庄家（按钮）逐手轮换。</p>
+        </div>
+        <div class="club-decoration" aria-hidden="true">♠</div>
+      </div>
+      <div class="panel club-settings">
+        <h2>新一场练习</h2>
+        <p class="sub">BB 是大盲注，也是本场使用的筹码单位。每手结束后可以回看自己的行动，并查看未弃牌对手的手牌。</p>
         <div class="quiz-stats">
           <span class="stat-chip">已完成对局 ${s.gameCount} 场</span>
           ${s.gameAvg !== null ? `<span class="stat-chip">平均操作评分 ${s.gameAvg}</span>` : ''}
@@ -54,6 +68,11 @@
             </select>
           </div>
           <button class="btn primary" id="game-start">开始对局</button>
+        </div>
+        <div class="club-flow">
+          <div><b>1. 逐街打牌</b><p>观察位置、对手牌风和下注。</p></div>
+          <div><b>2. 看策略手记</b><p>回顾每次行动及其策略依据。</p></div>
+          <div><b>3. 总结复盘</b><p>在历史中找出反复出现的问题。</p></div>
         </div>
         <div class="lib-tip" style="margin-top:14px">
           <b>💡 多人桌要点</b>
@@ -171,7 +190,7 @@
 
   function shortPos(seatIdx) {
     const rel = (seatIdx - state.dealerIdx + SEAT_COUNT) % SEAT_COUNT;
-    return ['BTN', 'SB', 'BB', 'UTG', 'MP', 'CO'][rel] || `S${rel}`;
+    return SNAP_POSITIONS[rel] || `S${rel}`;
   }
 
   /* ---------- 下注/记分 ---------- */
@@ -194,6 +213,84 @@
     return Math.max(0, currentMaxBet() - state.seats[idx].bet);
   }
 
+  // 同一份行动条件供牌桌与行动前快照使用。保留现有产品的下注额度规则，
+  // 但不再向后手不足的玩家提供无法提交的加注，也不把待补差额当作实际全下跟注成本。
+  function heroChoices() {
+    const hero = state.seats[0];
+    const toCall = toCallOf(0);
+    const callCost = Math.min(toCall, hero.stack);
+    const canRaise = hero.stack > toCall;
+    return {
+      callCost,
+      legal: {
+        actions: toCall > 0 ? ['call', ...(canRaise ? ['raise'] : []), 'fold'] : ['check', ...(canRaise ? ['raise'] : [])],
+        raise: canRaise ? {
+          minExclusive: toCall,
+          max: hero.stack,
+          suggested: Math.min(hero.stack, suggestRaise()),
+          presets: SIZE_PRESETS.map(ratio => Math.min(hero.stack, Math.max(toCall + Math.round(potTotal() * ratio), toCall + 1)))
+        } : null
+      }
+    };
+  }
+
+  // 所有字段都是行动时已知的事实；只复制玩家自己的底牌，不引用牌堆、对手底牌或结算信息。
+  // 座位、行动按固定元组保存，避免在每个决策重复写入长字段名；读取统一走 decisionContext。
+  function decisionSnapshot(choices) {
+    return {
+      v: 1,
+      hole: state.seats[0].hole.slice(),
+      dealer: state.dealerIdx,
+      seats: state.seats.map(s => [s.style ? SNAP_STYLES.indexOf(s.style) : null, s.stack, s.bet, s.invested,
+        (s.folded ? SNAP_FOLDED : 0) | (s.allIn ? SNAP_ALL_IN : 0) | (state.needAct.has(s.idx) ? SNAP_PENDING : 0)]),
+      history: [
+        [0, state.sbIdx, 0, SB_AMOUNT],
+        [0, state.bbIdx, 0, BB_AMOUNT],
+        ...state.actionHistory.map(a => [STREETS.indexOf(a.street), a.idx, SNAP_ACTIONS.indexOf(a.type), a.total])
+      ],
+      ...choices
+    };
+  }
+
+  // 供后续点评/重答使用，旧格式没有完整快照时返回 null，而不从结局推造。
+  // 返回的对象不含原选（type/amount/paid/total）或后续信息，也不会修改保存的数组。
+  function decisionContext(action) {
+    const s = action && action.snapshot;
+    const streetIdx = action ? STREETS.indexOf(action.street) : -1;
+    if (!s || s.v !== 1 || !Array.isArray(s.hole) || s.hole.length !== 2 ||
+        !Number.isInteger(s.dealer) || s.dealer < 0 || s.dealer >= SEAT_COUNT ||
+        !Array.isArray(s.seats) || s.seats.length !== SEAT_COUNT ||
+        !s.seats.every(seat => Array.isArray(seat) && seat.length === 5 &&
+          (seat[0] === null || (Number.isInteger(seat[0]) && SNAP_STYLES[seat[0]])) &&
+          seat.slice(1, 4).every(Number.isFinite) && Number.isInteger(seat[4]) && seat[4] >= 0 && seat[4] <= 7) ||
+        !Array.isArray(s.history) || !s.legal || !Array.isArray(s.legal.actions) ||
+        !s.legal.actions.length || !s.legal.actions.every(type => ['call', 'fold', 'check', 'raise'].includes(type)) ||
+        !s.history.every(a => Array.isArray(a) && a.length === 4 && Number.isInteger(a[0]) && a[0] >= 0 && a[0] <= streetIdx &&
+          Number.isInteger(a[1]) && a[1] >= 0 && a[1] < SEAT_COUNT && Number.isInteger(a[2]) && SNAP_ACTIONS[a[2]] && Number.isFinite(a[3])) ||
+        !Number.isFinite(s.callCost) || !Number.isFinite(action.pot) || !Number.isFinite(action.toCall) ||
+        !Array.isArray(action.board) || action.board.length !== [0, 3, 4, 5][streetIdx]) return null;
+    const seats = s.seats.map(([styleIdx, stack, bet, invested, status], idx) => {
+      const style = styleIdx == null ? null : SNAP_STYLES[styleIdx];
+      return {
+        idx, position: SNAP_POSITIONS[(idx - s.dealer + SEAT_COUNT) % SEAT_COUNT], name: idx === 0 ? '你' : AI_NAMES[idx - 1], style,
+        styleName: style && strategy.profiles[style] ? strategy.profiles[style].name : null,
+        stack, bet, invested, folded: !!(status & SNAP_FOLDED), allIn: !!(status & SNAP_ALL_IN), pending: !!(status & SNAP_PENDING)
+      };
+    });
+    const raise = s.legal.raise;
+    if (s.legal.actions.includes('raise') !== !!raise) return null;
+    if (raise && (!Array.isArray(raise.presets) || raise.presets.length !== SIZE_PRESETS.length ||
+      !raise.presets.every(Number.isFinite) || ![raise.minExclusive, raise.max, raise.suggested].every(Number.isFinite))) return null;
+    return {
+      street: action.street, board: action.board.slice(), hole: s.hole.slice(),
+      position: seats[0].position, stack: seats[0].stack, bet: seats[0].bet, invested: seats[0].invested,
+      pot: action.pot, toCall: action.toCall, callCost: s.callCost,
+      seats, pending: seats.filter(s => s.pending).map(s => s.idx),
+      history: s.history.map(([street, idx, type, total]) => ({ street: STREETS[street], idx, position: seats[idx].position, type: SNAP_ACTIONS[type], total })),
+      legal: { actions: s.legal.actions.slice(), raise: raise ? { ...raise, presets: raise.presets.slice() } : null }
+    };
+  }
+
   function log(msg, hl) {
     state.log.push(hl ? `<div class="hl">${esc(msg)}</div>` : `<div>${esc(msg)}</div>`);
     state.handLog.push(msg);
@@ -210,7 +307,7 @@
     const name = s.isHero ? '你' : s.name;
     const pos = shortPos(idx);
 
-    if (s.isHero) recordHeroAction(type, amount, toCall);
+    if (s.isHero) recordHeroAction(type, amount, toCall, heroChoices());
 
     if (type === 'fold') {
       s.folded = true;
@@ -411,7 +508,9 @@
   }
 
   /* ================= 玩家决策点评 ================= */
-  function recordHeroAction(type, amount, toCall) {
+  function recordHeroAction(type, amount, toCall, choices) {
+    const hero = state.seats[0];
+    const paid = type === 'call' ? choices.callCost : type === 'raise' ? Math.min(amount, hero.stack) : 0;
     const current = state.actionHistory.filter(a => a.street === state.street);
     const bettor = current.filter(a => a.type === 'raise').at(-1);
     if (bettor && bettor.idx !== 0 && toCall > 0) {
@@ -436,11 +535,15 @@
       board: state.board.slice(),
       type, amount,
       toCall,
-      pot: potTotal()
+      pot: potTotal(),
+      paid,
+      total: hero.bet + paid,
+      snapshot: decisionSnapshot(choices)
     });
   }
 
-  function reviewAction(a) {
+  // 只有缺少行动快照时才采用旧启发式。旧存档直接显示已保存的点评，绝不从结局恢复快照。
+  function legacyReviewAction(a) {
     const hero = state.seats[0];
     const tier = PC.holeTier(hero.hole);
     const heroPos = positionName(0);
@@ -521,7 +624,7 @@
       if (strongMade) return { grade: 'good', title: '强牌主动下注/加注', body: `${made.categoryName} 主动施压正确：拿价值 + 保护权益 + 让听牌付出错误价格。`, theory: { name: '价值下注：用强牌建立底池', cat: 'sizing' } };
       if (onePair && !underpair && !weakPair) return { grade: 'mixed', title: '中等牌力下注', body: '下注前先自问：有更差的牌会跟吗？打不走更好的牌时，下注只是烧钱——过牌控制底池往往更好。', theory: { name: '底池控制（Pot Control）：中等牌力保持小底池', cat: 'position' } };
       if (underpair || weakPair) return { grade: 'mixed', title: '低对下注', body: `一对 ${pairRank} 在该牌面很难被更差牌跟注，下注价值薄；过牌控池面对下注再决定更省。`, theory: { name: '底池控制', cat: 'position' } };
-      if (hasDraw) return { grade: 'good', title: '听牌半诈唬', body: `${outs} 张补牌的半诈唬有直接赢率 + 弃牌权益，翻牌圈是好时机，转牌后慎用。`, theory: { name: '半诈唬：权益 = 弃牌率 + 补牌率', cat: 'gto' } };
+      if (hasDraw) return { grade: 'mixed', title: '听牌半诈唬', body: `${outs} 张补牌的半诈唬能在对手弃牌时直接赢池，被跟注后还有改善机会；两条收益应分开计算。`, theory: { name: '半诈唬：按弃牌与被跟两种情况估计收益', cat: 'gto' } };
       return { grade: 'mixed', title: '诈唬下注', body: '纯诈唬需评估：对手弃牌率是否高于盈亏平衡线？自己有没有阻断牌？偶发可行，切勿养成习惯。', theory: { name: '诈唬盈亏平衡：半池注需对手 33% 弃牌率', cat: 'sizing' } };
     }
     if (a.type === 'check') {
@@ -534,10 +637,373 @@
     return { grade: 'mixed', title: '行动记录', body: '', theory: null };
   }
 
+  /* ================= 基于行动前快照的教学判断 ================= */
+  const LEVELS = {
+    recommended: { label: '推荐', grade: 'good' }, reasonable: { label: '合理', grade: 'good' },
+    conditional: { label: '有条件可用', grade: 'mixed' }, adjust: { label: '建议调整', grade: 'bad' }
+  };
+  const money = n => Number(n.toFixed(3)) + ' BB';
+  const num = n => String(Number(n.toFixed(3)));
+  const pctText = n => Number((100 * n).toFixed(1)) + '%';
+  const cardsText = cards => cards.map(c => PC.cardDisplay(c).text).join(' ');
+  const teachingPosition = p => `${p}（${{BTN:'按钮位', CO:'按钮位前一位', SB:'小盲位', BB:'大盲位', UTG:'最先行动位', MP:'中间位'}[p] || '当前座位'}）`;
+  const teachingStep = (title, kind, ...paragraphs) => ({ title, kind, paragraphs });
+  const actionTitle = (ctx, type, paid) => type === 'raise' ?
+    `${ctx.toCall > 0 || ctx.street === 'preflop' ? '加注到' : '下注'} ${money(ctx.bet + paid)}${ctx.bet > 0 ? `（追加 ${money(paid)}）` : ''}` :
+    type === 'call' ? `跟注 ${money(paid)}${paid === ctx.stack ? '（全下）' : ''}` : type === 'fold' ? '弃牌' : '过牌';
+
+  function normalizeCandidate(ctx, candidate) {
+    if (!ctx || !candidate || !ctx.legal?.actions?.includes(candidate.type)) return null;
+    const type = candidate.type;
+    const paid = type === 'call' ? ctx.callCost : type === 'raise' ? candidate.paid : 0;
+    if (!Number.isFinite(paid) || paid < 0 || type === 'raise' && (!ctx.legal.raise || paid <= ctx.legal.raise.minExclusive || paid > ctx.legal.raise.max)) return null;
+    return { type, paid, total: ctx.bet + paid, label: actionTitle(ctx, type, paid) };
+  }
+
+  function teachingRaise(ctx) {
+    if (!ctx.legal.raise) return null;
+    const r = ctx.legal.raise;
+    const target = ctx.toCall > 0 ? (ctx.bet + ctx.toCall) * 3 + (ctx.street === 'preflop' ? .5 : 0) - ctx.bet
+      : ctx.street === 'preflop' ? 2.5 - ctx.bet : Math.round(ctx.pot) / 2;
+    const paid = Math.min(r.max, target > r.minExclusive ? target : r.suggested);
+    return normalizeCandidate(ctx, { type: 'raise', paid }) || normalizeCandidate(ctx, { type: 'raise', paid: r.max });
+  }
+
+  // 枚举给定双方手牌后的所有剩余牌面；不是针对未知实战范围的推测频率。
+  function enumerateMatchup(hole, board, opponent) {
+    if (!Array.isArray(hole) || hole.length !== 2 || !Array.isArray(opponent) || opponent.length !== 2 || !Array.isArray(board) || board.length < 3 || board.length > 5) return null;
+    const known = hole.concat(board, opponent), deck = PC.newDeck();
+    if (new Set(known).size !== known.length || !known.every(c => deck.includes(c))) return null;
+    const pool = deck.filter(c => !known.includes(c));
+    let wins = 0, ties = 0, losses = 0;
+    function compare(extra) {
+      const cmp = PC.compareHands(hole, opponent, board.concat(extra));
+      if (cmp > 0) wins++; else if (cmp < 0) losses++; else ties++;
+    }
+    if (board.length === 5) compare([]);
+    if (board.length === 4) pool.forEach(c => compare([c]));
+    if (board.length === 3) for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) compare([pool[i], pool[j]]);
+    const total = wins + ties + losses;
+    return { unseen: pool.length, wins, ties, losses, total, equity: (wins + ties / 2) / total };
+  }
+
+  function estimateRange(hole, board, hypotheses) {
+    if (!Array.isArray(hypotheses) || !hypotheses.length || hypotheses.some(h => !h || !Number.isFinite(h.weight) || h.weight < 0)) return null;
+    const totalWeight = hypotheses.reduce((n, h) => n + h.weight, 0);
+    if (!totalWeight) return null;
+    const matchups = hypotheses.map(h => {
+      const result = enumerateMatchup(hole, board, h.hole);
+      return result && { hole: h.hole.slice(), weight: h.weight / totalWeight, ...result };
+    });
+    if (matchups.some(m => !m)) return null;
+    return { matchups, equity: matchups.reduce((n, m) => n + m.weight * m.equity, 0) };
+  }
+
+  // 最高同花且牌面不成对、公共牌中同花三张无法同属一条五连序列，才称为坚果（当前无牌能赢）。
+  function nutFlush(ctx, made) {
+    if (ctx.street !== 'river' || made.category !== 5 || made.tiebreak[0] !== 14) return false;
+    const suit = made.bestCards[0][1];
+    if (!ctx.hole.includes('A' + suit) || new Set(ctx.board.map(c => c[0])).size !== 5) return false;
+    const suitedBoard = ctx.board.filter(c => c[1] === suit);
+    if (suitedBoard.length !== 3) return false;
+    const values = suitedBoard.map(PC.cardValue);
+    for (let lowest = 1; lowest <= 10; lowest++) {
+      const inRun = values.every(v => (lowest === 1 && v === 14) || v >= lowest && v <= lowest + 4);
+      if (inRun) return false;
+    }
+    return true;
+  }
+
+  function spotInfo(ctx) {
+    const live = ctx.seats.filter(s => s.idx !== 0 && !s.folded);
+    const current = ctx.history.filter(a => a.street === ctx.street);
+    const raises = current.filter(a => a.type === 'raise');
+    const bettor = raises.at(-1), opener = raises[0];
+    const activeBettor = bettor && ctx.seats.find(s => s.idx === bettor.idx);
+    const sideRisk = ctx.callCost < ctx.toCall || live.some(s => s.allIn);
+    const lastToAct = !ctx.pending.some(i => i !== 0);
+    const hasStation = live.some(s => s.style === 'station');
+    const single = live.length === 1 ? live[0] : null;
+    const raise = teachingRaise(ctx);
+    const price = ctx.pot + ctx.callCost;
+    const need = ctx.callCost > 0 && !sideRisk ? ctx.callCost / price : null;
+    const draw = PC.countOuts(ctx.hole, ctx.board);
+    const unseen = 50 - ctx.board.length;
+    const odds = draw && draw.outs ? draw.outs / unseen : 0;
+    const twoCardHit = draw && draw.outs && ctx.street === 'flop' ? 1 - (unseen-draw.outs)*(unseen-1-draw.outs)/(unseen*(unseen-1)) : null;
+    const previous = ctx.history.filter(a => a.street === STREETS[STREETS.indexOf(ctx.street) - 1]);
+    const prevRaiseIndex = previous.map(a => a.idx === 0 && a.type === 'raise').lastIndexOf(true);
+    const accepted = prevRaiseIndex >= 0 ? previous.slice(prevRaiseIndex + 1).filter(a => a.idx !== 0 && a.type === 'call') : [];
+    return { live, current, raises, bettor, opener, activeBettor, sideRisk, lastToAct, hasStation, single, raise, price, need, draw, unseen, odds, twoCardHit, previous, prevRaiseIndex, accepted };
+  }
+
+  // 一套规则先决定首选，再根据同一局面评估任一合法行动；不读取原行动或实际摊牌结果。
+  function teachingPlan(ctx, info) {
+    const { need, live, raises, opener, sideRisk, hasStation, lastToAct, draw } = info;
+    const notation = PC.handNotation(ctx.hole), tier = PC.holeTier(ctx.hole);
+    const facing = ctx.toCall > 0;
+    const can = type => ctx.legal.actions.includes(type);
+    const grades = {};
+    const put = (type, level, brief) => { if (can(type)) grades[type] = { level, brief }; };
+    const set = (preferred, title, why, name, cat) => ({ preferred, title, why, theory: { name, cat }, grades });
+    if (ctx.street === 'preflop') {
+      const RC = window.RangeCore;
+      const inRange = key => key && RC.RANGES[key] && RC.parseRangeClasses(RC.RANGES[key].expr).has(notation);
+      const firstIn = !raises.length && !info.current.some(a => a.type === 'call');
+      const openPosition = ctx.position === 'BB' ? 'CO' : ctx.position;
+      const opens = inRange('open-' + openPosition);
+      const high = tier === 'premium' || tier === 'strong';
+      const lateOpen = opener && ['CO', 'BTN', 'SB'].includes(opener.position);
+      const ordinary = raises.length === 1 && ctx.bet + ctx.toCall <= 5 && !sideRisk;
+      const threeBet = ordinary && inRange(RC.lookupRange(ctx.position, '3bet')) && (lateOpen || tier === 'premium');
+      const cheapCall = !sideRisk && ctx.callCost <= (ctx.position === 'BB' ? 5 : 4) && (inRange(RC.lookupRange(ctx.position, 'call')) || tier === 'playable' && live.length < 4);
+      const pass = facing ? 'fold' : 'check';
+      let best = pass;
+      if (!sideRisk && !raises.length && can('raise') && (opens && firstIn || high)) best = 'raise';
+      else if (facing && can('raise') && threeBet) best = 'raise';
+      else if (facing && can('call') && (ordinary && high || cheapCall && raises.length <= 1 || tier === 'premium' && ctx.callCost <= 12)) best = 'call';
+      if (!facing) put('check', best === 'check' ? 'recommended' : 'reasonable', best === 'check' ? '不必额外投入，保留筹码。' : '过牌可以免费看翻牌，不过可能错过先拿价值的机会。');
+      if (facing) {
+        put('fold', best === 'fold' ? 'recommended' : high ? 'adjust' : 'conditional', best === 'fold' ? '当前价格或位置不足以支持继续投入。' : '面对额外加价仍应重新判断范围；当前这个决定直接弃牌偏保守。');
+        put('call', best === 'call' ? 'recommended' : best === 'raise' && ordinary && (high || cheapCall) ? 'reasonable' : cheapCall || high ? 'conditional' : 'adjust',
+          best === 'raise' ? '跟注能保留对手较弱牌，但盲位可能廉价入池或再次加注；强牌可以考虑主动再加注。' : best === 'call' ? '价格和起手牌结构支持继续，后续遇到加价再评估。' : '这份跟注需要更弱的对手范围、较低代价或更明确的后续价值才合理。');
+      }
+      const possibleSteal = firstIn && ['CO', 'BTN', 'SB'].includes(ctx.position) && !sideRisk;
+      put('raise', best === 'raise' ? 'recommended' : high || opens && !sideRisk || possibleSteal ? 'conditional' : 'adjust', best === 'raise' ? '主动加注能向较弱牌收费，并争取减少入池人数。' : '这里需要更强的牌、对手弃牌倾向或较好的位置，不能只因为可以加注就投入。');
+      let why = best === 'raise' ? '先按本训练器六人桌 100 BB 的参考范围选择主动加注，争取价值与主动权。' : best === 'call' ? '以当前价格继续，保留后面重新选择的机会。' : '避免在价格和范围缺乏支持时投入；有免费过牌选项就保留免费牌。';
+      return set(best, '翻牌前的入池决策', why, '起手牌选择与位置范围', facing ? 'starting' : 'position');
+    }
+
+    const made = PC.evaluate7(ctx.hole.concat(ctx.board));
+    const cat = made.category, boardRanks = ctx.board.map(PC.cardValue).sort((a, b) => b - a);
+    const onePair = cat === 1, pairRank = onePair ? made.tiebreak[0] : 0;
+    // 别把公共牌的一对误判成自己的顶对；两对/三条同样检查对子是否由自己贡献。
+    const holeMakesPair = ctx.hole.some(c => PC.cardValue(c) === pairRank);
+    const underpair = onePair && ctx.hole[0][0] === ctx.hole[1][0] && pairRank < boardRanks[0];
+    const weakPair = onePair && (!holeMakesPair || pairRank < boardRanks[1]);
+    const topPair = onePair && holeMakesPair && pairRank >= boardRanks[0];
+    const pairOrTripsPrivate = cat === 2 ? ctx.hole.some(c => made.tiebreak.slice(0,2).includes(PC.cardValue(c))) : cat === 3 ? ctx.hole.some(c => PC.cardValue(c) === made.tiebreak[0]) : true;
+    const boardOnly = ctx.board.length === 5 && PC.compareHands(ctx.hole, [], ctx.board) === 0;
+    const strongMade = cat >= 2 && pairOrTripsPrivate && !boardOnly;
+    const nuts = nutFlush(ctx, made);
+    const hasDraw = draw && draw.outs >= 8, weakDraw = draw && draw.outs >= 4;
+    const large = ctx.callCost > 0 && ctx.callCost / Math.max(ctx.pot, 0.01) > .35;
+    const dangerous = new Set(boardRanks).size < boardRanks.length || PC.SUITS.some(s => ctx.board.filter(c => c[1] === s).length >= 3);
+    const canValue = strongMade && (nuts || !dangerous || cat >= 6);
+    let best = facing ? 'fold' : 'check';
+    if (facing) {
+      if (strongMade) best = nuts && can('raise') && !sideRisk ? 'raise' : 'call';
+      else if (topPair || onePair && !underpair && !weakPair && !large) best = 'call';
+      else if (hasDraw && !sideRisk && (need <= info.odds || ctx.street === 'flop' && need <= .30 && live.length === 1 && ctx.stack > ctx.callCost)) best = 'call';
+      else if (!sideRisk && weakDraw && need <= info.odds && live.length <= 2) best = 'call';
+      else if ((underpair || weakPair) && !large && need != null && need <= .09 && live.length === 1) best = 'call';
+      put('call', best === 'call' ? (strongMade && !nuts && (sideRisk || dangerous || live.length > 1 && large) || topPair && (large || sideRisk) || (underpair || weakPair) && !hasDraw ? 'conditional' : 'recommended') : best === 'raise' ? 'reasonable' : hasDraw && need != null && need <= .4 || (underpair || weakPair) && !large || weakDraw && !large ? 'conditional' : 'adjust',
+        best === 'call' ? strongMade || topPair ? '跟注保留对手较弱牌，仍需留意多人、加价与可能压过你的牌型。' : hasDraw ? '以较小成本继续听牌；补牌不等于赢牌，下一街价格需要重新判断。' : '当前便宜价格允许谨慎防守，后续不宜无计划追加。' : best === 'raise' ? '跟注仍可取回价值，但主动加注更有机会扩大收入。' : underpair || weakPair ? '低对面对较高价格往往难以回收投入，别为了已经投入的筹码继续付钱。' : hasDraw || weakDraw ? '当前价格较难支持跟注，需要明确的额外收益或胜率信息。' : '现在缺少可靠的成牌和补牌依据，不宜仅凭猜测对手在诈唬而跟注。');
+      put('fold', best === 'fold' ? 'recommended' : strongMade || topPair || hasDraw && !sideRisk && need <= .30 && live.length === 1 ? 'adjust' : 'conditional', best === 'fold' ? '保留筹码是当前更容易说明的选择。' : '弃牌节省本次投入，但也放弃了现有牌力或改善机会。');
+      put('raise', best === 'raise' ? 'recommended' : strongMade || hasDraw && !hasStation && live.length === 1 && !sideRisk ? 'conditional' : 'adjust',
+        best === 'raise' ? '能向较弱成牌收取更多筹码。' : strongMade ? '加注可以取价值，但要先确认哪些较弱牌会继续、哪些更强牌会加价。' : hasDraw ? '半诈唬只有在对手可能弃牌且被跟后仍有改善机会时才值得考虑；跟注通常价格更低。' : '牌力和弃牌依据不足，不宜在当前下注上再加价。');
+    } else {
+      if (canValue && can('raise') && !sideRisk) best = 'raise';
+      put('check', best === 'check' ? 'recommended' : nuts && lastToAct ? 'adjust' : 'reasonable', best === 'check' ? lastToAct && ctx.street !== 'river' ? '最后行动时过牌免费见下一张，避免无依据扩大底池。' : '过牌控制投入，观察后续行动再决定。' : nuts && lastToAct ? '此时过牌就摊牌，错过向较弱成牌取价值的机会。' : '可以控池或诱导下注，但若对手也过牌，会少收一条街价值。');
+      put('raise', best === 'raise' ? 'recommended' : strongMade || topPair || live.length === 1 && !hasStation && !sideRisk ? 'conditional' : 'adjust', best === 'raise' ? '主动下注能向较弱成牌取价值。' : hasDraw ? '下注半诈唬需要对手有足够弃牌机会；过牌不付钱就能改善时更容易说明。' : topPair || strongMade ? '需要具体判断哪些较弱牌会跟、哪些强牌会反击。' : '没有充分证据保证对手弃牌，不宜频繁把弱牌变成大额诈唬。');
+    }
+    if (!can(best)) best = can('call') ? 'call' : can('check') ? 'check' : 'fold';
+    const why = best === 'raise' ? '先估计更弱的牌是否会付钱，再决定价值下注尺度。' : best === 'call' ? '先以实际价格继续，分清成牌价值、补牌概率和真正摊牌胜率。' : best === 'fold' ? '目前没有足够依据证明继续支付这个价格合理。' : lastToAct ? '没有待补差额，而且你能结束本街，过牌可以保留筹码。' : '过牌不追加筹码，但后面的玩家还可以下注。';
+    const name = best === 'raise' ? '价值下注与下注尺度' : hasDraw || weakDraw ? '底池赔率、补牌与半诈唬' : underpair || weakPair ? '相对牌力与底池控制' : '相对牌力与后续行动';
+    return { ...set(best, underpair && large ? '暗低对跟大注的代价' : weakPair && large ? '低对跟大注的代价' : `${made.categoryName}${draw && draw.outs ? '与听牌' : ''}的决策`, why, name, best === 'raise' ? 'sizing' : 'gto'), made, nuts, strongMade, topPair, underpair, weakPair };
+  }
+
+  function callCalculation(ctx, info, steps) {
+    if (ctx.callCost <= 0) return null;
+    const { price, need, sideRisk, live } = info;
+    const cost = ctx.callCost;
+    if (sideRisk) {
+      steps.push(teachingStep('这次实际还要付多少？', '已知金额', `本街待补差额 ${money(ctx.toCall)}，你实际最多支付 ${money(cost)}${cost === ctx.stack ? '（全下）' : ''}。桌面总池为 ${money(ctx.pot)}；投入较少的玩家不一定有资格赢取所有边池（只由投入足够的玩家争夺），不能直接用总池计算保本胜率。`));
+      return { cost, pot: ctx.pot, nominalPot: price, needed: null, sideRisk: true };
+    }
+    let rounds = 1;
+    while (rounds <= 100 && Math.abs(rounds * need - Math.round(rounds * need)) > 1e-8) rounds++;
+    const whole = rounds <= 100;
+    if (!whole) rounds = 100;
+    const wins = whole ? Math.round(rounds * need) : rounds * need;
+    steps.push(teachingStep('这次跟注要付多少钱？', '已知金额', `你已投入的筹码属于底池；此刻桌上已有 ${money(ctx.pot)}，现在要决定是否再付 ${money(cost)}。底池赔率就是 ${num(ctx.pot)} 比 ${num(cost)}，表示眼前的底池与跟注成本之比。假设没有其他人再付钱，跟注后池中共有 ${money(price)}。`));
+    steps.push(teachingStep('至少赢多少次，跟注才能保本？', '按金额计算',
+      `先假定跟完以后无需再投入，一直走到摊牌。跟一次付 ${money(cost)}；独赢拿回整个 ${money(price)}，输则拿回 0。${live.length > 1 ? '在多人底池还要赢过每一名在局对手。' : ''}`,
+      `假设重复 ${rounds} 次，总共付 ${money(rounds * cost)}，${whole ? '赢 ' + wins + ' 次' : '平均约赢 ' + num(wins) + ' 次'}${whole ? `收回 ${money(wins*price)}` : '即可收回同样多的筹码'}。跟注所需胜率 = ${num(cost)} ÷ ${num(price)} = ${pctText(need)}。平局得到一部分池中筹码；若仍有人未行动、下一街可能再下注或加注，不能把这个价格当成保证以当前代价看完所有牌。`));
+    return { cost, pot: ctx.pot, potAfter: price, needed: need, rounds, wins, totalPaid: rounds*cost, totalReturned: wins*price };
+  }
+
+  function drawCalculation(ctx, info, steps) {
+    const { draw, unseen, odds, twoCardHit } = info;
+    if (!draw || !draw.outs) return null;
+    const flushSuit = PC.SUITS.find(s => ctx.hole.concat(ctx.board).filter(c => c[1] === s).length === 4);
+    const flushText = flushSuit && draw.flushOuts ? `13 张${({s:'黑桃',h:'红桃',d:'方块',c:'梅花'})[flushSuit]}中已经看见 4 张，还剩 ${draw.flushOuts} 张。` : '';
+    steps.push(teachingStep('数补牌，能算出什么？', '按牌张计算',
+      `你看见自己的 2 张和桌上的 ${ctx.board.length} 张，未知牌还剩 52 − 2 − ${ctx.board.length} = ${unseen} 张。${flushText}${draw.parts.join('，')}；重合牌只数一次，共 ${draw.outs} 张。下一张命中这些补牌的机会为 ${draw.outs} ÷ ${unseen} ≈ ${pctText(odds)}。`,
+      `${twoCardHit == null ? '' : `若能免费见完两张且只考虑当前这组补牌，至少命中一次的概率约 ${pctText(twoCardHit)}，但跟一笔翻牌注并不保证免费观看河牌。`}补牌是组成目标牌型的机会，不等于摊牌赢牌；可能不用成花或成顺也赢，也可能成花或成顺后被更好的牌打败。`));
+    return { outs: draw.outs, flushOuts: draw.flushOuts, straightOuts: draw.straightOuts, unseen, nextHit: odds, twoCardHit };
+  }
+
+  function raiseCalculation(ctx, info, raise, steps) {
+    if (!raise) return null;
+    const paid = raise.paid, total = raise.total;
+    if (info.sideRisk) {
+      steps.push(teachingStep('下注后不能直接套总底池公式', '模型边界', `本桌存在短跟或全下玩家。${raise.label}会追加 ${money(paid)}，但并非每个人都可弃牌，也不一定能赢取所有边池。需分池计算；这里不把总底池当作你必能赢取的金额。`));
+      return { paid, total, calledPot: null, pureBluffRate: null, sideRisk: true };
+    }
+    const pureBluffRate = paid / (ctx.pot + paid);
+    const hundredNet = folds => folds * ctx.pot - (100 - folds) * paid;
+    const enough = Math.ceil(pureBluffRate * 100 - 1e-10);
+    const netBelow = hundredNet(enough - 1), netEnough = hundredNet(enough);
+    const result = { paid, total, pureBluffRate, foldsBelow: enough - 1, foldsEnough: enough, netBelow, netEnough, calledPot: null };
+    if (!info.single) {
+      if (info.live.some(s => total - s.bet > s.stack)) {
+        steps.push(teachingStep('多人池要区分有效筹码', '模型边界', `有对手无法全额跟注${raise.label}，实际可赢的金额取决于谁跟、各自还剩多少筹码以及分池资格。如果短跟全下，未获跟注的多余投入也不是对手贡献。这里不按单挑或全额被跟模型推算。`));
+        return { paid, total, calledPot: null, pureBluffRate: null, sideRisk: true };
+      }
+      steps.push(teachingStep('下注的弃牌收益是多少？', '按假设计算', `假设追加 ${money(paid)}，在局的所有对手都弃牌时净赢现有 ${money(ctx.pot)}；若至少有一人跟并且你一定输，净亏本次投入。按这个简化假设，全员弃牌的保本概率为 ${num(paid)} ÷ (${num(ctx.pot)} + ${num(paid)}) ≈ ${pctText(pureBluffRate)}。多人底池不能把单个对手的弃牌概率当成全员弃牌概率，被跟人数和能赢的池也可能不同。`));
+      return result;
+    }
+    const opponent = info.single;
+    const topUp = Math.max(0, total - opponent.bet);
+    if (topUp > opponent.stack) {
+      steps.push(teachingStep('对手后手不足', '模型边界', `${raise.label}，对手最多再补 ${money(opponent.stack)}（不足 ${money(topUp)}）。若其短跟全下，未被跟注的多余筹码不能当作对手贡献或潜在利润，需按有效筹码和分池计算。`));
+      return { ...result, pureBluffRate: null, foldsBelow: null, foldsEnough: null, netBelow: null, netEnough: null, sideRisk: true };
+    }
+    const calledPot = ctx.pot + paid + topUp;
+    steps.push(teachingStep('如果一被跟就输，对手要多常弃牌？', '按假设计算',
+      `以${raise.label}为例，先只衡量直接让对手弃牌的收益：对手弃牌，你取回刚投入的钱，另外净赢桌上现有 ${money(ctx.pot)}；假设他跟注后你一定输，你净亏 ${money(paid)}。这只是用于衡量弃牌价值的假设，并不是说你的牌真的没有胜率。`,
+      `保本弃牌率 = 本次投入 ÷（原底池 + 本次投入）= ${num(paid)} ÷ (${num(ctx.pot)} + ${num(paid)}) = ${num(paid)} ÷ ${num(ctx.pot+paid)} ≈ ${pctText(pureBluffRate)}。连打 100 次，对手弃 ${enough-1} 次、跟 ${101-enough} 次，合计${netBelow < 0 ? '净亏' : '净赢'} ${money(Math.abs(netBelow))}；弃 ${enough} 次、跟 ${100-enough} 次，合计${Math.abs(netEnough)<1e-8 ? '保本（净收益' : netEnough < 0 ? '净亏' : '净赢'} ${money(Math.abs(netEnough))}${Math.abs(netEnough)<1e-8 ? '）' : ''}。`));
+    steps.push(teachingStep('被跟后还有多少筹码可争取？', '按金额计算', `你本街已有 ${money(ctx.bet)}，本次追加 ${money(paid)}、本街累计 ${money(total)}。${opponent.position} 已投 ${money(opponent.bet)}，还须补 ${money(topUp)} 才和你一致。被跟后的底池 = ${num(ctx.pot)} + ${num(paid)} + ${num(topUp)} = ${money(calledPot)}。若随后都过牌至摊牌，每次平均净收益 = 平均能拿到的底池份额（以比例表示）× ${num(calledPot)} − ${num(paid)}。独赢收回整个底池，平局收回相应份额，输则收回 0；无论哪种结果，本次投入都要扣除。实际摊牌结果的概率未知；对手再加注或后续有人投入时需重新计算。`));
+    return { ...result, calledPot, opponentTopUp: topUp, opponent: opponent.position };
+  }
+
+  function valueCalculation(ctx, info, raise, steps, nuts) {
+    if (!raise) return null;
+    if (info.sideRisk || info.live.some(s => raise.total-s.bet > s.stack)) {
+      steps.push(teachingStep('价值下注也要看有效筹码', '模型边界', `${raise.label}。对手可能已全下或无法付足全部额度，能额外获得的金额取决于谁有筹码跟注及各自分池资格，不能把全部下注金额算成额外收入。`));
+      return { paid: raise.paid, total: raise.total, calledPot:null, sideRisk:true };
+    }
+    if (!info.single) {
+      steps.push(teachingStep('价值来自较弱的牌愿意付钱', '本手推测', `${raise.label}时仍有 ${info.live.length} 名对手。比较哪些较弱的牌会付钱、哪些较强的牌会继续或再加注；人数和跟注额度未知，所以不按固定单挑底池计算。`));
+      return { paid:raise.paid,total:raise.total,calledPot:null,pureBluffRate:null };
+    }
+    const opponentTopUp = Math.max(0,raise.total-info.single.bet), calledPot = ctx.pot+raise.paid+opponentTopUp;
+    steps.push(teachingStep('价值下注能多收多少？', '按金额计算', `${nuts ? '你持当前最大牌型。' : '价值下注的前提是较弱牌愿意付钱；当前牌并非确认必胜。'}${ctx.street==='river' && !ctx.toCall && info.lastToAct ? '此时过牌就摊牌，只争取原底池。' : ''}${raise.label}，若 ${info.single.position} 弃牌，你净赢原底池 ${money(ctx.pot)}；若跟注，对手还需补 ${money(opponentTopUp)}，此时底池为 ${num(ctx.pot)} + ${num(raise.paid)} + ${num(opponentTopUp)} = ${money(calledPot)}。`, `摊牌获胜时，较弱成牌跟注能让你额外多赢对手本次支付的筹码（最多 ${money(opponentTopUp)}）。${nuts ? '' : '若对手持更强牌则可能亏掉追加金额，后续加价要重新判断。'}较大下注可能让更多弱牌退出，可比较「额外金额 × 较弱牌跟注概率」；没有真实概率时不编造最优尺度。`));
+    return { paid:raise.paid,total:raise.total,opponentTopUp,calledPot,pureBluffRate:null };
+  }
+
+  // 典型教学算例只在可见牌面对应时出现，权重和弃牌率均明确是演示假设。
+  // 精确牌张枚举来自公共引擎，不把 KQ/88 或示范权重套为任意实战对手的真实范围。
+  function representativeExample(ctx, info, raise, raiseMath) {
+    if (ctx.street !== 'flop' || ctx.hole.length !== 2 || !['As','Qs'].every(c => ctx.hole.includes(c)) || !['Ks','8s','3d'].every(c => ctx.board.includes(c)) ||
+        !info.single || info.single.position !== 'CO' || ctx.position !== 'BTN' || !raise || !raiseMath || raiseMath.calledPot == null) return null;
+    const assumptions = [{ hole: ['Kh','Qd'], weight: .45 }, { hole: ['8h','8d'], weight: .55 }];
+    const range = estimateRange(ctx.hole, ctx.board, assumptions);
+    if (!range) return null;
+    const [a, b] = range.matchups;
+    const roundedEquity = Math.round(range.equity*100)/100, foldRate = .25;
+    const returned100 = 100 * roundedEquity * raiseMath.calledPot;
+    const paid100 = 100 * raise.paid;
+    const calledEV = (returned100 - paid100)/100;
+    const mixedEV = foldRate * ctx.pot + (1 - foldRate)*calledEV;
+    const mathSteps = [
+      teachingStep('怎样估计被跟时的摊牌胜率？', '假设与计算',
+        `先猜“哪些牌会跟我的加注”。仅为演算，假设被跟时 ${pctText(a.weight)} 遇到 ${cardsText(a.hole)}（一对 K），${pctText(b.weight)} 遇到 ${cardsText(b.hole)}（三条 8）。这两手和权重都是人为选的，并非已知 CO 底牌或真实跟注频率。`,
+        `指定双方底牌和翻牌后，还剩 ${a.unseen} 张。转牌、河牌的顺序不影响最终比较，共 ${a.unseen} × ${a.unseen-1} ÷ 2 = ${a.total} 种搭配。逐一发完比较：对 ${cardsText(a.hole)} 赢 ${a.wins} 次、输 ${a.losses} 次、平 ${a.ties} 次；对 ${cardsText(b.hole)} 赢 ${b.wins} 次、输 ${b.losses} 次、平 ${b.ties} 次。`,
+        `平局按半胜计。按假定权重加权 = ${pctText(a.weight)} × (${a.wins} ÷ ${a.total}) + ${pctText(b.weight)} × (${b.wins} ÷ ${b.total}) ≈ ${pctText(range.equity)}，取整为 ${pctText(roundedEquity)} 作下面演算。枚举胜负次数可以复算，权重则是假设；换手牌或权重，结果就会改变。`),
+      teachingStep('为什么乘以底池，还要减去投入？', '按假设计算',
+        `${raise.label}；CO 已投 ${money(info.single.bet)}，还补 ${money(raiseMath.opponentTopUp)}。被跟后的底池 = ${num(ctx.pot)} + ${num(raise.paid)} + ${num(raiseMath.opponentTopUp)} = ${money(raiseMath.calledPot)}。假定之后都过牌到摊牌。`,
+        `以取整的 ${pctText(roundedEquity)} 示范，100 次被跟共付 ${money(paid100)}，赢 ${num(100*roundedEquity)} 次共收回 ${money(returned100)}，其余情况收回 0。平均净收益 = (${num(returned100)} − ${num(paid100)}) ÷ 100 = ${money(calledEV)}。这是从现在开始记账，以直接弃牌为 0；此前投入是底池的一部分。`),
+      teachingStep('把弃牌与被跟两种收益合在一起', '按假设计算',
+        `假设 CO 有 ${pctText(foldRate)} 的机会弃牌（仅为演示），你每次净赢 ${money(ctx.pot)}；其余 ${pctText(1-foldRate)} 跟注，使用上一步的平均 ${money(calledEV)}。`,
+        `两种情况加权 = ${pctText(foldRate)} × ${num(ctx.pot)} + ${pctText(1-foldRate)} × (${num(calledEV)}) ≈ ${mixedEV.toFixed(2)} BB。这只说明此假设下加注相对立即弃牌的收益。不能证明加注比跟注好；还要另估跟注路线的范围、费用和后续行动。`)];
+    return { title: '展开算例：估胜率，再算加注的平均收益', assumptions, steps: mathSteps, math: { matchups: range.matchups, equity: range.equity, roundedEquity, foldRate, paid100, returned100, calledEV, mixedEV } };
+  }
+
+  function reviewDecision(ctx, candidate) {
+    // 仅接收独立的解码快照；不接触当前对局 state。候选不合法或旧记录缺上下文时不猜测。
+    if (!ctx || !Array.isArray(ctx.hole) || ctx.hole.length !== 2 || !Array.isArray(ctx.board) || ctx.board.length !== [0,3,4,5][STREETS.indexOf(ctx.street)] ||
+        !Array.isArray(ctx.seats) || ctx.seats.length !== 6 || !Array.isArray(ctx.pending) || !Array.isArray(ctx.history) || ![ctx.stack,ctx.bet,ctx.invested,ctx.pot,ctx.toCall,ctx.callCost].every(Number.isFinite) || ctx.pot <= 0) return null;
+    const known = ctx.hole.concat(ctx.board), deck = PC.newDeck();
+    if (new Set(known).size !== known.length || !known.every(c => deck.includes(c))) return null;
+    const actual = normalizeCandidate(ctx, candidate);
+    if (!actual) return null;
+    const info = spotInfo(ctx), plan = teachingPlan(ctx, info);
+    const preferred = plan.preferred === 'raise' ? info.raise : normalizeCandidate(ctx, { type: plan.preferred });
+    if (!preferred || !plan.grades[actual.type]) return null;
+    let { level, brief } = plan.grades[actual.type];
+    // 首选行动类别不等于任意尺度都正确。极端加价应另说明；坚果也需要更弱的牌愿意付钱。
+    if (actual.type === 'raise' && level === 'recommended' && info.raise && actual.paid > info.raise.paid * 2) {
+      level = 'conditional';
+      brief += ` 但你选的尺度明显大于参考的 ${info.raise.label}，需要对手会跟更大价的证据。`;
+    }
+    const steps = [teachingStep('还原行动时看见的局面', '已知事实',
+      `你在 ${teachingPosition(ctx.position)}，手牌 ${cardsText(ctx.hole)}；${ctx.board.length ? `${STREET_CN[ctx.street]}公共牌 ${cardsText(ctx.board)}` : '公共牌还未发出'}。1 BB 等于一份大盲注，也是筹码的计量单位。已投入本手 ${money(ctx.invested)}（其中本街 ${money(ctx.bet)}），剩余 ${money(ctx.stack)}，行动前底池 ${money(ctx.pot)}。本次选择${actual.label}。`,
+      `${info.live.length} 名对手仍在局中${info.live.length ? '：' + info.live.map(s => `${s.position}${s.styleName ? '（' + s.styleName + '）' : ''}`).join('、') : ''}。${info.lastToAct ? '当前没有其他玩家待行动，但加注会让他们重新表态。' : '仍有其他玩家待行动，本次投入未必能关闭行动轮。'}`)];
+    const math = {};
+    if (ctx.street === 'preflop') {
+      const op = info.opener;
+      if (op) {
+        const seat = ctx.seats.find(s => s.idx === op.idx);
+        const example = op.position === 'CO' ? '例如 AJ、KQ、同花连张、小对子，也包括 AK、大对子。' : '';
+        steps.push(teachingStep('从位置推范围', '假设与推测', `${teachingPosition(op.position)}${seat?.styleName ? '（' + seat.styleName + '）' : ''}先加到 ${money(op.total)}，本街共出现 ${info.raises.length} 次加注。所谓开池，是翻牌前第一个主动加注；范围是对手可能拿来采取这一行动的一组手牌。${example}${op.position === 'CO' ? 'CO 后面仅剩按钮与两盲，因此常规开池范围通常比前位宽。' : '位置越靠前，身后还未行动的人越多，常规开池选择越严格。'}这是六人桌 100 BB 的参考范围，不是对手真实底牌或频率。多次加价、紧弱风格或短码会改变范围推测。`));
+        if (ctx.position === 'BTN' && op.position === 'CO' && PC.handNotation(ctx.hole) === 'AQs' && info.raises.length === 1) {
+          const otherSuit = ctx.hole[0][1] === 'h' ? 'd' : 'h';
+          const possibleBigBlind = ctx.pending.includes(2) && ctx.seats[2]?.position === 'BB' && ctx.callCost <= 4 && ctx.toCall > 0;
+          steps.push(teachingStep('跟注和再加注有什么区别？', '举例牌例', `例如 CO 持 ${cardsText(['A'+otherSuit,'J'+otherSuit])}，你的 Q 是更大的踢脚（同为一对 A 时用来比较大小的牌），但遇到 AK 则落后。跟注保留这些弱牌，却也把廉价入池或再加注的机会留给两盲。${info.raise ? `${info.raise.label}时 CO 已投 ${money(op.total)}，若愿意跟还要再付 ${money(Math.max(0,info.raise.total-op.total))}，部分弱牌可能弃掉。` : ''}${possibleBigBlind ? `若你跟到 ${money(ctx.bet+ctx.callCost)}，之后假设大盲再加到 12 BB，等 CO 表态后你还要补 ${money(12-ctx.bet-ctx.callCost)}；CO 若再加价，价格和强牌比例都需重新估计。` : ''}`));
+        }
+      } else steps.push(teachingStep('位置怎样影响入池？', '假设与推测', '本训练器的六人桌参考范围在前位较窄，后位较宽。没有开池者时，加注可以获得主动权；若有多人廉价入池，应考虑他们是否会跟及自己翻牌后的相对位置。'));
+    } else {
+      steps.push(teachingStep('先看牌力，再看对手行动', '已知事实', `当前牌型为${plan.made.categoryName}${plan.nuts ? '。桌面没有对子，三张同花公共牌无法与两张底牌组成同花顺；你持该花色的 A，已是坚果同花（当前最大牌型）' : ''}。${plan.underpair ? '你的口袋对子低于公共牌最大点数，只靠再中三条通常只有 2 张直接改善牌，别把这些都当成必胜牌。' : plan.weakPair ? '对子主要来自牌面或点数较低，相对牌力不能只看牌型名称。' : ''}${info.bettor ? `本街最近一次主动下注/加注来自 ${info.bettor.position}，本街累计投入 ${money(info.bettor.total)}。` : '本街尚无人主动下注。'}`));
+    }
+    math.call = callCalculation(ctx, info, steps);
+    math.draw = drawCalculation(ctx, info, steps);
+    if (ctx.street === 'flop' && ctx.toCall > 0 && info.single && plan.preferred === 'call' && math.draw && math.draw.outs >= 8) {
+      steps.push(teachingStep('为什么先选跟注而不是加注？', '本手推测', `面对 ${info.single.position} 当前下注，跟注只再付 ${money(ctx.callCost)}。对手可能用未成对的牌做一次试探，也可能已经成对或更强；跟注让其中较弱的牌继续留下。加注可能让弱牌弃掉、留下更多顶对和强牌，但本次选择时还不知道他会多常弃给加注。若能观察到他频繁弃给加价，且被跟后你仍有足够改善机会，才考虑半诈唬（没成强牌但既能争取弃牌也有改善机会）。`));
+    }
+    const raise = actual.type === 'raise' ? actual : info.raise;
+    // 强价值牌免费下注时，讲收入而不是用纯诈唬假设误导；其他场景分清弃牌和被跟分支。
+    if (raise && ctx.street !== 'preflop') math.raise = plan.strongMade || plan.topPair ? valueCalculation(ctx, info, raise, steps, plan.nuts) : raiseCalculation(ctx, info, raise, steps);
+    else math.raise = null;
+    const mathExample = representativeExample(ctx, info, raise, math.raise);
+    if (ctx.street === 'turn' && !ctx.toCall && !plan.strongMade && !plan.topPair) {
+      const prevHero = info.previous.filter(a => a.idx === 0).at(-1);
+      const activeCallers = info.accepted.filter(a => info.live.some(s => s.idx === a.idx));
+      const observed = activeCallers.length ? `翻牌你加到 ${money(info.previous[info.prevRaiseIndex].total)}，${activeCallers.map(a => `${a.position} 跟到 ${money(a.total)}`).join('、')}。面对更高的价格仍留下，可能持有更愿意继续的牌（例如顶对、强听牌）；不能因此认定其具体底牌。`
+        : prevHero?.type === 'call' ? `翻牌你跟到 ${money(prevHero.total)}，而没有对该街下注做再加注。对手没有面对你的加注，尚无这条关于支付更高价格的线索。`
+        : '上一街没有观察到有对手跟了你的加注，不能假设他会因本次下注经常弃牌。';
+      const missedDraw = math.draw?.flushOuts && ctx.board[3] ? `新发的 ${cardsText([ctx.board[3]])} 后你仍有同花听牌，尚未成花。` : '';
+      steps.push(teachingStep('上一街的行动如何改变判断？', '据行动推测', `${observed} ${missedDraw}${info.lastToAct ? `你此时最后行动，过牌就能免费见河牌${math.draw ? `（当前补牌下一张命中约 ${pctText(math.draw.nextHit)}）` : ''}。` : '后面还有行动者，过牌并不保证免费见河牌。'}只有进一步观察到对手常把较强牌弃给这样的尺度，才更有依据主动诈唬。`));
+    }
+    const evidence = info.hasStation ? '至少一名对手是松被动跟注站，通常比紧弱对手更愿意付钱；不应依赖他们频繁弃牌。' : info.live.length > 1 ? '多人底池中需要所有对手弃牌才能不经摊牌赢池，单一范围推测不足。' : '没有观测到足够样本来给出实际范围或弃牌频率；对手牌风、此前行动及后续再加价会改变判断。';
+    steps.push(teachingStep('回到本手，怎样选？', '本手判断', `首选${preferred.label}。${plan.why} ${evidence}`, `${LEVELS[level].label}：${brief}`));
+    return { level, label: LEVELS[level].label, grade: LEVELS[level].grade, title: plan.title, brief, body: brief, theory: plan.theory, candidate: actual, preferred, steps, mathExample, math };
+  }
+
+  function reviewAction(a) {
+    const lesson = reviewDecision(decisionContext(a), { type: a.type, paid: a.paid });
+    // 只保存兼容评分与简短结论。详细教学习题即时从原行动前快照重算，避免膨胀本地记录。
+    if (!lesson) return legacyReviewAction(a);
+    const { grade, level, title, body, theory } = lesson;
+    return { grade, level, title, body, theory };
+  }
+
+  function handVerdict(reviews) {
+    if (!Array.isArray(reviews) || !reviews.length || reviews.some(r => !LEVELS[r.level])) return null;
+    const counts = Object.fromEntries(Object.keys(LEVELS).map(key => [key, 0]));
+    reviews.forEach(r => counts[r.level]++);
+    const focusLevel = counts.adjust ? 'adjust' : counts.conditional ? 'conditional' : null;
+    const focusIndex = focusLevel ? reviews.findIndex(r => r.level === focusLevel) : -1;
+    const focus = focusIndex >= 0 ? { index: focusIndex, street: reviews[focusIndex].action.street, label: STREET_CN[reviews[focusIndex].action.street] } : null;
+    return { label: counts.adjust ? '这手有需要调整的决定' : counts.conditional ? '整体合理，有条件项' : '这手整体打得合理', counts, focus,
+      text: Object.keys(LEVELS).filter(k => counts[k]).map(k => `${LEVELS[k].label} ${counts[k]} 次`).join(' · ') };
+  }
+
   /* ================= 手/场 结束 ================= */
   function finishHand(resultText, heroDelta) {
     const reviews = state.heroActions.map(a => ({ ...reviewAction(a), action: a }));
-    if (state.keyDecision) reviews[state.keyDecision.index].body += ' ' + state.keyDecision.clue;
+    if (state.keyDecision && !reviews[state.keyDecision.index].level) reviews[state.keyDecision.index].body += ' ' + state.keyDecision.clue;
     const scoreMap = { good: 100, mixed: 60, bad: 20 };
     const score = reviews.length
       ? Math.round(reviews.reduce((s, r) => s + scoreMap[r.grade], 0) / reviews.length)
@@ -618,17 +1084,19 @@
   }
 
   // 翻牌后给玩家的决策辅助
-  function oddsHint() {
+  function oddsHint(choices) {
     if (state.board.length < 3) return '';
     const toCall = toCallOf(0);
     if (toCall <= 0) return '';
+    const price = choices.callCost;
+    if (price < toCall) return `<div class="odds-hint">💡 还差 ${fmt(toCall)}BB，但后手只能跟注 ${fmt(price)}BB（全下）。可能存在边池，可争夺金额需另算。</div>`;
     const pot = potTotal();
-    const need = toCall / (pot + toCall);
+    const need = price / (pot + price);
     const outs = PC.countOuts(state.seats[0].hole, state.board);
     const outsTxt = outs && outs.outs > 0
       ? ` · 你的听牌补牌约 ${outs.outs} 张（${outs.parts.join('，')}）`
       : '';
-    return `<div class="odds-hint">💡 底池赔率：跟注 ${fmt(toCall)}BB 赢 ${fmt(pot + toCall)}BB，所需胜率约 ${Math.round(need * 100)}%${outsTxt}</div>`;
+    return `<div class="odds-hint">💡 底池赔率：跟注 ${fmt(price)}BB 赢 ${fmt(pot + price)}BB，所需胜率约 ${Math.round(need * 100)}%${outsTxt}</div>`;
   }
 
   function seatCardHtml(s) {
@@ -637,9 +1105,37 @@
     if (s.isHero || state.handOver) {
       const made = state.board.length >= 3 ? PC.evaluate7(s.hole.concat(state.board)).categoryName : '';
       return `${s.hole.map(c => cardHtml(c)).join('')}
-        <span style="font-size:12px;opacity:.9;margin-left:6px">${PC.handNotation(s.hole)}${made && state.handOver ? ' · ' + made : ''}</span>`;
+        <span class="seat-notation">${PC.handNotation(s.hole)}${made && state.handOver ? ' · ' + made : ''}</span>`;
     }
     return backCard() + backCard();
+  }
+
+  // 固定物理座位；只让 BTN / SB / BB 等相对位置随庄家轮换。
+  function tableFelt(dealt = [], showdown = false) {
+    return `<div class="seats-grid club-felt">
+      <div class="board-area">
+        <div class="street-label">${showdown ? '最终底池' : '当前底池'}</div>
+        <div class="pot">${fmt(potTotal())} BB</div>
+        <div class="street-label">公共牌${state.street !== 'preflop' ? ' · ' + STREET_CN[state.street] : ''}</div>
+        <div class="pcards">${state.board.length
+          ? state.board.map((c, i) => cardHtml(c, dealt.includes(i))).join('')
+          : '<span class="board-empty">尚未发出</span>'}</div>
+      </div>
+      ${state.seats.map(s => {
+        const idx = s.idx;
+        const reveal = showdown ? state.reveal[idx] : null;
+        const isToAct = !showdown && idx === state.toAct && !state.handOver;
+        const cards = !showdown ? seatCardHtml(s) : s.folded ? '<span>已弃牌</span>' : reveal
+          ? `${reveal.hole.map(c => cardHtml(c)).join('')}<span class="seat-notation">${reveal.notation}${reveal.categoryName ? ' · ' + reveal.categoryName : ''}</span>` : '';
+        return `<div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${isToAct ? 'to-act' : ''}" data-seat="${idx}" data-position="${shortPos(idx)}">
+          <div class="seat-pos"><strong>${shortPos(idx)}</strong>${idx === state.dealerIdx ? '<span class="dealer-marker" aria-label="庄家">D</span>' : ''}${isToAct ? '<span class="turn-marker">行动中</span>' : ''}</div>
+          <div class="who"><span class="name">${esc(s.name)}</span><span class="chips">${fmt(s.stack)} BB</span></div>
+          ${s.style ? `<div class="seat-style">${esc(strategy.profiles[s.style].name)}</div>` : ''}
+          ${!showdown ? `<div class="last-action">${s.folded ? '已弃牌' : s.allIn ? '全下' : esc(s.lastAction || '待行动')}${s.bet > 0 ? ` · 本街 ${fmt(s.bet)} BB` : ''}</div>` : ''}
+          <div class="pcards">${cards}</div>
+        </div>`;
+      }).join('')}
+    </div>`;
   }
 
   function render() {
@@ -647,52 +1143,28 @@
     const hero = state.seats[0];
     const toCall = toCallOf(0);
     const myTurn = state.toAct === 0 && !state.busy && !hero.folded && !hero.allIn;
-    const pot = potTotal();
+    const choices = myTurn ? heroChoices() : null;
+    const raise = choices && choices.legal.raise;
     const dealt = state.dealtIdx || [];
     state.dealtIdx = null;
 
-    // 座位排序：从按钮开始顺时针展示
-    const seatOrder = [];
-    for (let k = 0; k < SEAT_COUNT; k++) seatOrder.push((state.dealerIdx + k) % SEAT_COUNT);
-
     $('#game-table').innerHTML = `
-      <div class="table-wrap">
+      <div class="table-wrap club-table">
         <div class="table-info">
-          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · ${STREET_CN[state.street]}</span>
-          <span class="pot">底池 ${fmt(pot)} BB</span>
+          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · <strong>${STREET_CN[state.street]}</strong></span>
           <span>你在 ${positionName(0)}</span>
         </div>
-        <div class="board-area">
-          <div class="street-label">公共牌${state.street !== 'preflop' ? ' · ' + STREET_CN[state.street] : ''}</div>
-          <div class="pcards">${state.board.length
-            ? state.board.map((c, i) => cardHtml(c, dealt.includes(i))).join('')
-            : '<span style="opacity:.6;font-size:13px">尚未发出</span>'}</div>
-        </div>
-        <div class="seats-grid">
-          ${seatOrder.map(idx => {
-            const s = state.seats[idx];
-            const isToAct = idx === state.toAct && !state.handOver;
-            return `
-            <div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''} ${isToAct ? 'to-act' : ''}">
-              <div class="who">
-                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${strategy.profiles[s.style].name}` : ''}</span>
-                <span class="chips">${fmt(s.stack)} BB${s.allIn ? ' · 全下' : ''}</span>
-              </div>
-              <div class="seat-pos">${shortPos(idx)}${s.bet > 0 ? ` · 注 ${fmt(s.bet)}` : ''}${s.lastAction ? ` · ${esc(s.lastAction)}` : ''}</div>
-              <div class="pcards" style="margin-top:6px">${seatCardHtml(s)}</div>
-            </div>`;
-          }).join('')}
-        </div>
-        ${myTurn ? oddsHint() : ''}
+        ${tableFelt(dealt)}
+        ${myTurn ? oddsHint(choices) : ''}
         <div class="action-bar">
           ${myTurn ? `
-            ${toCall > 0
-              ? `<button class="btn primary" data-act="call">跟注 ${fmt(toCall)}BB</button>
-                 <button class="btn" data-act="raise">加注</button>
+            <div class="action-buttons">${toCall > 0
+              ? `<button class="btn primary" data-act="call">跟注 ${fmt(choices.callCost)}BB${choices.callCost === hero.stack ? '（全下）' : ''}</button>
+                 ${raise ? '<button class="btn" data-act="raise">加注</button>' : ''}
                  <button class="btn danger" data-act="fold">弃牌</button>`
               : `<button class="btn primary" data-act="check">过牌</button>
-                 <button class="btn" data-act="raise">下注</button>`}
-            <div class="raise-panel">
+                 ${raise ? '<button class="btn" data-act="raise">下注</button>' : ''}`}</div>
+            ${raise ? `<div class="raise-panel">
               <div class="size-chips">
                 <button class="chip" data-size="0.5">½ 池</button>
                 <button class="chip" data-size="0.66">⅔ 池</button>
@@ -700,10 +1172,10 @@
                 <button class="chip" data-size="1.5">1.5 倍池</button>
               </div>
               <span class="raise-box">
-                追加投入 <input type="number" id="raise-amt" step="0.5" min="1"
-                  value="${suggestRaise()}"> BB
+                追加投入 <input type="number" id="raise-amt" step="0.5" min="0" max="${raise.max}"
+                  value="${raise.suggested}"> BB
               </span>
-            </div>`
+            </div>` : ''}`
           : `<span style="font-size:13px;opacity:.85">${state.busy ? `${esc(state.seats[state.toAct]?.name || '')} 思考中…` : hero.folded ? '你已弃牌，等待本手结束…' : '等待行动…'}</span>`}
         </div>
       </div>
@@ -712,10 +1184,8 @@
     if (myTurn) {
       document.querySelectorAll('.size-chips .chip').forEach(btn => {
         btn.addEventListener('click', () => {
-          const pot = potTotal();
-          const need = toCallOf(0);
-          const amt = Math.max(need + Math.round(pot * Number(btn.dataset.size)), need + 1);
-          $('#raise-amt').value = fmt(amt);
+          const amt = raise.presets[SIZE_PRESETS.indexOf(Number(btn.dataset.size))];
+          $('#raise-amt').value = String(amt);
         });
       });
       document.querySelectorAll('.action-bar [data-act]').forEach(btn => {
@@ -724,8 +1194,8 @@
           if (act === 'raise') {
             const amt = Number($('#raise-amt').value);
             if (!amt || amt <= 0) { alert('请输入有效的下注/加注额度。'); return; }
-            if (toCallOf(0) > 0 && amt <= toCallOf(0)) { alert('加注的追加投入必须大于当前跟注额。'); return; }
-            if (amt > hero.stack) { alert('追加投入不能超过你的后手筹码。'); return; }
+            if (amt <= raise.minExclusive) { alert('加注的追加投入必须大于当前跟注额。'); return; }
+            if (amt > raise.max) { alert('追加投入不能超过你的后手筹码。'); return; }
             doAction(0, 'raise', amt);
           } else {
             doAction(0, act);
@@ -743,80 +1213,35 @@
   }
 
   function renderShowdown(resultText, heroDelta, reviews, score) {
-    const gradeCls = { good: 'good', mixed: 'mixed', bad: 'bad' };
-    const gradeTxt = { good: '✅ 好', mixed: '🟡 一般', bad: '❌ 失误' };
     const lastHand = state.handsPlayed >= state.handsTarget;
-    const hero = state.seats[0];
-
-    // 座位排序：从按钮开始
-    const seatOrder = [];
-    for (let k = 0; k < SEAT_COUNT; k++) seatOrder.push((state.dealerIdx + k) % SEAT_COUNT);
-
     $('#game-table').innerHTML = `
-      <div class="table-wrap">
-        <div class="table-info">
-          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · 已结束</span>
-          <span class="pot">${esc(resultText)}</span>
-          <span>本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)} BB</span>
-        </div>
-        <div class="board-area">
-          <div class="street-label">公共牌</div>
-          <div class="pcards">${state.board.length ? state.board.map(c => cardHtml(c)).join('') : '—（未发出）'}</div>
-        </div>
-        <div class="seats-grid">
-          ${seatOrder.map(idx => {
-            const s = state.seats[idx];
-            const reveal = state.reveal[idx];
-            return `
-            <div class="seat ${s.isHero ? 'hero' : ''} ${s.folded ? 'folded' : ''}">
-              <div class="who">
-                <span class="name">${s.isHero ? '🧑 ' : '🤖 '}${esc(s.name)}${s.style ? ` · ${strategy.profiles[s.style].name}` : ''}</span>
-                <span class="chips">${shortPos(idx)}</span>
-              </div>
-              <div class="pcards" style="margin-top:6px">
-                ${s.folded
-                  ? `<span style="opacity:.5;font-size:12px">已弃牌</span>`
-                  : reveal
-                    ? `${reveal.hole.map(c => cardHtml(c)).join('')}
-                       <span style="font-size:12px;opacity:.9;margin-left:6px">${reveal.notation}${reveal.categoryName ? ' · ' + reveal.categoryName : ''}</span>`
-                    : ''}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-
-      <div class="panel">
-        <h2>本手操作点评（得分 ${score}/100）</h2>
-        <p class="sub">逐条回顾你在本手的每个决策 · 你在 ${positionName(0)}</p>
-        ${reviews.length ? reviews.map(r => `
-          <div class="review-item ${gradeCls[r.grade]}">
-            <div class="r-head">${gradeTxt[r.grade]} · ${STREET_CN[r.action.street]} · ${esc(r.title)}</div>
-            <div class="r-body">你的操作：<b>${actLabel(r.action)}</b>　${esc(r.body)}</div>
-            ${r.theory ? `<div class="r-theory">📖 理论：${esc(r.theory.name)}
-              <button class="btn lib-link" data-lib="${r.theory.cat}">去读章节</button></div>` : ''}
-          </div>`).join('')
-        : '<div class="empty">本手你没有做出主动决策（提前弃牌或全下）。</div>'}
-        <div style="margin-top:16px;display:flex;gap:10px;justify-content:flex-end">
+      <div class="panel coaching-reading">
+        <div class="coach-eyebrow">策略手记 · 第 ${state.handsPlayed}/${state.handsTarget} 手</div>
+        <h2>本手操作点评（${score}/100）</h2>
+        <p class="coach-overview">你在 ${esc(positionName(0))} · 本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)} BB <button type="button" class="btn coach-reveal-link" id="hand-reveal-link">查看牌桌与亮牌 ↓</button></p>
+        ${window.Coaching.renderHand(reviews)}
+        <div class="coaching-controls">
           <button class="btn" id="hand-log-toggle">查看完整行动日志</button>
           <button class="btn primary" id="hand-next">${lastHand ? '查看本场总结' : '下一手'}</button>
         </div>
         <div class="log-box hidden" id="hand-log" style="margin-top:12px">${state.handLog.map(l => `<div>${esc(l)}</div>`).join('')}</div>
+      </div>
+      <div class="table-wrap club-table" id="hand-reveal">
+        <div class="table-info">
+          <span>第 ${state.handsPlayed}/${state.handsTarget} 手 · 已结束</span>
+          <span>本手盈亏 ${heroDelta >= 0 ? '+' : ''}${fmt(heroDelta)} BB</span>
+        </div>
+        <p class="club-result">${esc(resultText)}</p>
+        ${tableFelt([], true)}
       </div>`;
 
-    document.querySelectorAll('#game-table .lib-link').forEach(btn =>
-      btn.addEventListener('click', () => window.Library.open(btn.dataset.lib, { returnView: 'game', returnLabel: '自由练习' })));
+    window.Coaching.bind($('#game-table'), [{reviews}], { returnView: 'game', returnLabel: '自由练习' });
+    // 实际下注按钮可能在窄屏下方，结算应把用户带回首屏策略手记。
+    window.scrollTo?.(0, 0);
+    $('#hand-reveal-link').addEventListener('click', () => $('#hand-reveal').scrollIntoView({block:'start'}));
     $('#hand-log-toggle').addEventListener('click', () => $('#hand-log').classList.toggle('hidden'));
-    $('#hand-next').addEventListener('click', () => { lastHand ? finishMatch() : startHand(); });
+    $('#hand-next').addEventListener('click', () => { lastHand ? finishMatch() : startHand(); window.scrollTo?.(0, 0); });
   }
 
-  function actLabel(a) {
-    if (a.type === 'fold') return '弃牌';
-    if (a.type === 'check') return '过牌';
-    if (a.type === 'call') return `跟注 ${fmt(a.toCall || 0)}BB`;
-    if (a.type === 'raise') return `下注/加注（追加 ${fmt(a.amount)}BB）`;
-    return a.type;
-  }
-
-  window.Game = { renderHome };
+  window.Game = { renderHome, decisionContext, reviewDecision, handVerdict, estimateRange };
 })();

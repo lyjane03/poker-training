@@ -5,6 +5,8 @@
   'use strict';
 
   function switchView(name) {
+    // 离开只读重答时恢复当时的点评节点，避免把分析台留在后台。
+    if (window.Coaching) window.Coaching.close();
     // 模块跳转到知识库的返回入口只在本次知识库浏览期间有效。
     if (name !== 'library' && window.Library) window.Library.clearReturnContext();
     document.querySelectorAll('.tab').forEach(t =>

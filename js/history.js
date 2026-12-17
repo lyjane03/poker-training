@@ -21,6 +21,7 @@
   const DRILL_CAT_CN = { preflop: '翻牌前', cbet: '持续下注', defense: '防守反击', river: '河牌决断', odds: '赔率全下' };
   // 题库 catKey -> 知识库章节 id 一致
   const LIB_LABEL = { starting: '起手牌', position: '位置', sizing: '下注尺度', gto: 'GTO', exploit: '剥削' };
+  const CAT_TO_LIB = { multiway: 'gto', postflop: 'gto', range: 'gto', '3bet': 'sizing' };
   const POS_CN = { UTG: 'UTG', MP: 'MP', CO: 'CO', BTN: 'BTN', SB: 'SB', BB: 'BB' };
   const RANGE_ACT_CN = { open: '率先开池', call: '跟注开池', '3bet': '3Bet 反击', call3bet: '跟注 3Bet' };
 
@@ -261,7 +262,8 @@
 
     document.querySelectorAll('.record').forEach(el => {
       el.addEventListener('click', ev => {
-        if (ev.target.closest('.lib-link')) return; // 链接点击不折叠
+        // 内部日志、按钮、推导展开等控件独立操作；只点记录标题/摘要才折叠。
+        if (ev.target.closest('.detail-body, .lib-link')) return;
         openId = openId === el.dataset.id ? null : el.dataset.id;
         renderList();
         if (openId) {
@@ -270,11 +272,13 @@
         }
       });
     });
-    document.querySelectorAll('#h-list .lib-link').forEach(btn =>
+    document.querySelectorAll('#h-list .lib-link[data-lib]').forEach(btn =>
       btn.addEventListener('click', ev => {
         ev.stopPropagation();
-        window.Library.open(btn.dataset.lib, { returnView: 'history', returnLabel: '历史复盘' });
+        window.Library.open(CAT_TO_LIB[btn.dataset.lib] || btn.dataset.lib, { returnView: 'history', returnLabel: '历史复盘' });
       }));
+    const opened = records.find(r => r.id === openId && r.type === 'game');
+    window.Coaching.bind($('#history-panel'), opened?.details || [], {returnView:'history',returnLabel:'历史复盘'});
   }
 
   function renderDetail(r) {
@@ -323,22 +327,15 @@
     // game 记录
     return `
       <div class="detail-body">
-        ${(r.details || []).map(h => `
-          <div class="q-card">
+        ${(r.details || []).map((h, handIndex) => `
+          <div class="q-card coaching-reading history-coaching">
             <div class="q-head">
               <span class="badge cat">第 ${h.handNo} 手 · ${esc(h.heroHand)}</span>
               ${h.aiHand ? `<span class="badge d2">AI：${esc(h.aiHand)}${h.aiMade ? ' · ' + esc(h.aiMade) : ''}</span>` : ''}
               <span style="font-size:13px;color:var(--text-dim)">${esc(h.result)}（${h.heroDelta >= 0 ? '+' : ''}${h.heroDelta}BB）</span>
               <span class="q-status" style="font-weight:700;color:${h.score >= 80 ? 'var(--green-dark)' : h.score >= 55 ? 'var(--amber)' : 'var(--red)'}">${h.score} 分</span>
             </div>
-            ${(h.reviews || []).map(rv => `
-              <div class="review-item ${rv.grade}" style="margin-top:8px">
-                <div class="r-head">${{ good: '✅', mixed: '🟡', bad: '❌' }[rv.grade]} ${STREET_CN[rv.action.street] || rv.action.street} · ${esc(rv.title)}</div>
-                <div class="r-body">${esc(rv.body)}</div>
-                ${rv.theory ? `<div class="r-theory">📖 理论：${esc(rv.theory.name || rv.theory)}
-                  ${rv.theory && rv.theory.cat ? `<button class="btn lib-link" data-lib="${rv.theory.cat}">去读章节</button>` : ''}
-                </div>` : ''}
-              </div>`).join('')}
+            ${window.Coaching.renderHand(h.reviews, handIndex)}
             <details style="margin-top:8px">
               <summary style="font-size:12px;color:var(--text-dim);cursor:pointer">完整行动日志</summary>
               <div class="log-box" style="margin-top:6px">${(h.handLog || []).map(l => `<div>${esc(l)}</div>`).join('')}</div>
