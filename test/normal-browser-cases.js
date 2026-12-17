@@ -20,7 +20,8 @@ async function run({c,evaluate,until,shot,key,navigateTrainer}) {
     {view:'quiz', count:'#quiz-count',start:'#quiz-start',section:'#quiz-session',feedback:'#quiz-feedback',next:'#quiz-next',history:'#quiz-history',type:'quiz',done:'本组训练完成'},
     {view:'draws',count:'#draws-count',start:'#draws-start',section:'#draws-session',feedback:'#draws-feedback',next:'#draws-next',history:'#draws-history',type:'draw',done:'本组特训完成'}
   ]) {
-    await key(`.tab[data-view=${exercise.view}]`);
+    await key('.tab[data-view=practice]');
+    await key(`#view-practice [data-open=${exercise.view}]`);
     await select(exercise.count,'5');
     await key(exercise.start);
     for(let i=0;i<5;i++) {

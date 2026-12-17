@@ -132,9 +132,18 @@ async function main() {
   for (const width of [320, 663, 720, 1280]) {
     await c('Emulation.setDeviceMetricsOverride', { width, height: 707, deviceScaleFactor: 1, mobile: false });
     await navigateTrainer();
-    const allViews = await evaluate(`Array.from(document.querySelectorAll('.tab')).map(tab => { tab.click(); const id = tab.dataset.view; return [id, document.querySelector('#view-' + id).classList.contains('active') && document.querySelector('#view-' + id).textContent.trim().length > 0]; })`);
-    assert.equal(allViews.length, 8); assert.ok(allViews.every(([, ok]) => ok), JSON.stringify(allViews));
-    await evaluate(`document.querySelector('[data-view=game]').click()`);
+    if (await evaluate('!!document.querySelector("#skip-demo")')) await key('#skip-demo');
+    assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.tab'), el=>el.dataset.view)`),
+      ['practice','game','history','tools']);
+    for (const [parent, routes] of Object.entries({
+      practice:['quiz','draws','drill','range'], tools:['range','library','equity'], history:['history'], game:['game']
+    })) {
+      for (const dest of routes) {
+        await key(`.tab[data-view=${parent}]`);
+        if (dest!==parent) await key(`#view-${parent} [data-open=${dest}]`);
+        assert.ok(await evaluate(`document.querySelector('#view-${dest}.active')?.innerText.trim().length>0`), dest);
+      }
+    }
     assert.equal(await evaluate(`document.documentElement.scrollWidth`), width, `home overflow ${width}`);
     if (width === 1280) {
       await shot('step1-home-1280');
@@ -181,13 +190,13 @@ async function main() {
           const seats = nodes.map(el => ({ ...rect(el), idx:Number(el.dataset.seat), pos:el.dataset.position }));
           const board = rect(document.querySelector('.club-felt .board-area'));
           const visible = [...nodes, ...document.querySelectorAll('.club-felt .pcard, .club-table .action-bar, .club-table .action-bar button, .club-table .raise-box input')];
-          return { seats, board, over:document.documentElement.scrollWidth, bad:visible.filter(el => { const r=rect(el); return r.x < -0.5 || r.right > innerWidth + .5; }).map(el => el.className), dealer:Number(document.querySelector('.dealer-marker').closest('[data-seat]').dataset.seat), ended:!!document.querySelector('#hand-next'), buttons:[...document.querySelectorAll('.action-buttons button')].map(el => rect(el).h), street:document.querySelector('.club-table .table-info').innerText };
+          return { seats, board, table:rect(document.querySelector('.club-felt')), over:document.documentElement.scrollWidth, bad:visible.filter(el => { const r=rect(el); return r.x < -0.5 || r.right > innerWidth + .5; }).map(el => el.className), dealer:Number(document.querySelector('.dealer-marker').closest('[data-seat]').dataset.seat), ended:!!document.querySelector('#hand-next'), buttons:[...document.querySelectorAll('.action-buttons button')].map(el => rect(el).h), street:document.querySelector('.club-table .table-info').innerText };
         })()`);
         assert.equal(layout.over, width, `page overflow ${width}: ${JSON.stringify(layout)}`);
         assert.equal(layout.bad.length, 0, `element overflow ${width}: ${JSON.stringify(layout)}`);
         assert.equal(layout.seats.length, 6); assert.equal(new Set(layout.seats.map(s => s.pos)).size, 6);
         assert.equal(layout.seats[0].pos, expected); assert.equal(layout.dealer, hand);
-        const hero = layout.seats[0]; assert.ok(Math.abs((hero.x + hero.right) / 2 - width / 2) < 1, `hero not centered at ${width}`);
+        const hero = layout.seats[0]; assert.ok(Math.abs((hero.x + hero.right) / 2 - (layout.table.x + layout.table.right) / 2) < 1, `hero not centered at ${width}`);
         assert.ok(hero.y >= Math.max(...layout.seats.slice(1).map(s => s.y)), `hero not at bottom at ${width}`);
         assert.ok(layout.buttons.every(h => h >= 44), `small action button ${width}`);
         if (layout.ended) { await shot(`step1-settlement-${width}-hand${hand+1}`); break; }
