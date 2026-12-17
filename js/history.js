@@ -5,8 +5,9 @@
 (function () {
   'use strict';
 
+  const { Evidence, Store, Observations } = window;
   const $ = sel => document.querySelector(sel);
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = s => String(s ?? '—').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   const RANGE = {
     all: { label: '全部时间', days: null },
@@ -17,8 +18,9 @@
   const STREET_CN = { preflop: '翻牌前', flop: '翻牌圈', turn: '转牌圈', river: '河牌圈' };
   const ACT_CN = { fold: '弃牌', check: '过牌', call: '跟注', raise: '加注' };
   const TYPE_CN = { quiz: '题库训练', game: '自由对局', draw: '听牌特训', range: '范围测验', drill: '场景特训' };
-  const TYPE_CLS = { quiz: 'quiz', game: 'game', draw: 'draw', range: 'range', drill: 'drill' };
-  const DRILL_CAT_CN = { preflop: '翻牌前', cbet: '持续下注', defense: '防守反击', river: '河牌决断', odds: '赔率全下' };
+  const items = value => Array.isArray(value) ? value : [];
+  const session = r => r.sessionId || r.id;
+  const DRILL_CAT_CN = { preflop: '翻牌前', cbet: '持续下注', defense: '防守反击', river: '河牌决断', odds: '赔率全下', contrast:'对照练习' };
   // 题库 catKey -> 知识库章节 id 一致
   const LIB_LABEL = { starting: '起手牌', position: '位置', sizing: '下注尺度', gto: 'GTO', exploit: '剥削' };
   const CAT_TO_LIB = { multiway: 'gto', postflop: 'gto', range: 'gto', '3bet': 'sizing' };
@@ -28,6 +30,7 @@
   let openId = null; // 当前展开的记录
 
   function fmtTime(ts) {
+    if (!Number.isFinite(ts)) return '日期未知';
     const d = new Date(ts);
     const p = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -37,34 +40,34 @@
   function recordScore(r) { return r.type === 'game' ? r.score : r.avgScore; }
 
   /* ---------- 统计面板 ---------- */
-  function renderStats() {
-    const all = window.Store.loadAll();
+  function renderStats(all) {
     if (!all.length) return '';
 
     // 1) 趋势折线：按时间正序的成绩序列
-    const seq = all.slice().sort((a, b) => a.ts - b.ts);
+    const seq = all.filter(r => Number.isFinite(recordScore(r))).sort((a, b) => a.ts - b.ts);
     const trend = renderTrend(seq);
 
     // 2) 题库：按主题失误（得分<80 记一次）
-    const catStat = {};
+    const catStat = Object.create(null);
     all.filter(r => r.type === 'quiz').forEach(r =>
-      (r.details || []).forEach(d => {
+      items(r.details).filter(Boolean).forEach(d => {
+        if (!Number.isFinite(d.score)) return;
         const k = d.catKey || d.category || '?';
         catStat[k] = catStat[k] || { n: 0, bad: 0 };
         catStat[k].n++;
         if (d.score < 80) catStat[k].bad++;
       }));
     const catRows = Object.entries(catStat)
-      .map(([k, v]) => ({ label: LIB_LABEL[k] || k, ...v, rate: v.n ? v.bad / v.n : 0 }))
+      .map(([k, v]) => ({ label: window.QuizData?.CATEGORIES[k] || LIB_LABEL[k] || k, ...v, rate: v.n ? v.bad / v.n : 0 }))
       .sort((a, b) => b.rate - a.rate);
 
     // 3) 对局：按街失误
-    const streetStat = {};
+    const streetStat = Object.create(null);
     all.filter(r => r.type === 'game').forEach(r =>
-      (r.details || []).forEach(h =>
-        (h.reviews || []).forEach(rv => {
+      items(r.details).filter(Boolean).forEach(h =>
+        items(h.reviews).filter(Boolean).forEach(rv => {
           const k = rv.action ? rv.action.street : null;
-          if (!k) return;
+          if (!k || !['good','mixed','bad'].includes(rv.grade)) return;
           streetStat[k] = streetStat[k] || { n: 0, bad: 0 };
           streetStat[k].n++;
           if (rv.grade === 'bad') streetStat[k].bad++;
@@ -75,9 +78,10 @@
       .map(k => ({ label: STREET_CN[k], ...streetStat[k], rate: streetStat[k].n ? streetStat[k].bad / streetStat[k].n : 0 }));
 
     // 4) 听牌特训：按题型正确率
-    const drawStat = {};
+    const drawStat = Object.create(null);
     all.filter(r => r.type === 'draw').forEach(r =>
-      (r.details || []).forEach(d => {
+      items(r.details).filter(Boolean).forEach(d => {
+        if (typeof d.ok !== 'boolean') return;
         const k = { outs: '数补牌', rule: '算胜率', odds: '赔率决策' }[d.type] || d.type;
         drawStat[k] = drawStat[k] || { n: 0, bad: 0 };
         drawStat[k].n++;
@@ -88,9 +92,10 @@
       .sort((a, b) => b.rate - a.rate);
 
     // 5) 范围测验：按情境错误率（得分 <80 记一次）
-    const rangeStat = {};
+    const rangeStat = Object.create(null);
     all.filter(r => r.type === 'range').forEach(r =>
-      (r.details || []).forEach(d => {
+      items(r.details).filter(Boolean).forEach(d => {
+        if (!Number.isFinite(d.score)) return;
         const k = `${POS_CN[d.posKey] || d.posKey} · ${RANGE_ACT_CN[d.actionKey] || d.actionKey}`;
         rangeStat[k] = rangeStat[k] || { n: 0, bad: 0 };
         rangeStat[k].n++;
@@ -98,13 +103,13 @@
       }));
     const rangeRows = Object.entries(rangeStat)
       .map(([k, v]) => ({ label: k, ...v, rate: v.n ? v.bad / v.n : 0 }))
-      .sort((a, b) => b.rate - a.rate)
-      .slice(0, 6);
+      .sort((a, b) => b.rate - a.rate);
 
     // 6) 场景特训：按类别错误率
-    const drillStat = {};
+    const drillStat = Object.create(null);
     all.filter(r => r.type === 'drill').forEach(r =>
-      (r.details || []).forEach(d => {
+      items(r.details).filter(Boolean).forEach(d => {
+        if (typeof d.ok !== 'boolean') return;
         const k = DRILL_CAT_CN[d.cat] || d.cat;
         drillStat[k] = drillStat[k] || { n: 0, bad: 0 };
         drillStat[k].n++;
@@ -115,27 +120,31 @@
       .sort((a, b) => b.rate - a.rate);
 
     return `
-      <div class="panel">
+      <div class="panel h-chart">
         <h2>训练诊断</h2>
-        <p class="sub">定位你的薄弱环节：哪里错得多，就回哪里补课</p>
+        <p class="sub">按上方筛选统计，含借助提示的作答。题库和范围低于 80 分计一次失误，听牌和场景沿用当时的判断。实战按街统计，部分合理计半次。</p>
+        <p class="sub">${Object.entries(TYPE_CN).map(([type,label])=>{
+          const sub = seq.filter(r=>r.type===type);
+          if (!sub.length) return '';
+          const avg = Math.round(sub.reduce((sum,r)=>sum + recordScore(r),0)/sub.length);
+          return label + ' ' + sub.length + ' 组 · 均分 ' + avg;
+        }).filter(Boolean).join('　')}</p>
         ${trend}
         <div class="diag-grid">
-          ${catRows.length ? `<div class="diag-box"><h3>📚 题库 · 按主题错误率</h3>${barRows(catRows)}</div>` : ''}
-          ${streetRows.length ? `<div class="diag-box"><h3>🎮 对局 · 按街失误率</h3>${barRows(streetRows)}</div>` : ''}
-          ${drawRows.length ? `<div class="diag-box"><h3>🎯 听牌 · 按题型错误率</h3>${barRows(drawRows)}</div>` : ''}
-          ${drillRows.length ? `<div class="diag-box"><h3>⚡ 场景 · 按类别错误率</h3>${barRows(drillRows)}</div>` : ''}
-          ${rangeRows.length ? `<div class="diag-box"><h3>📐 范围 · 按情境错误率</h3>${barRows(rangeRows)}</div>` : ''}
+          ${catRows.length ? `<div class="diag-box"><h3>题库 · 按主题错误率</h3>${barRows(catRows)}</div>` : ''}
+          ${streetRows.length ? `<div class="diag-box"><h3>对局 · 按街失误率</h3>${barRows(streetRows)}</div>` : ''}
+          ${drawRows.length ? `<div class="diag-box"><h3>听牌 · 按题型错误率</h3>${barRows(drawRows)}</div>` : ''}
+          ${drillRows.length ? `<div class="diag-box"><h3>场景 · 按类别错误率</h3>${barRows(drillRows)}</div>` : ''}
+          ${rangeRows.length ? `<div class="diag-box"><h3>范围 · 按情境错误率</h3>${barRows(rangeRows)}</div>` : ''}
         </div>
-        ${(catRows[0] && catRows[0].rate > 0.2) ? `<p style="font-size:13px;color:var(--text-dim);margin-top:6px">💡 建议：「${esc(catRows[0].label)}」错误率最高（${Math.round(catRows[0].rate * 100)}%），可到题库选「只练错题」定向强化。</p>` : ''}
       </div>`;
   }
 
   function barRows(rows) {
-    const max = Math.max(...rows.map(r => r.rate), 0.01);
     return rows.map(r => `
       <div class="bar-row">
         <span class="bar-label">${esc(r.label)}</span>
-        <span class="bar-track"><span class="bar-fill ${r.rate >= 0.4 ? 'high' : r.rate >= 0.2 ? 'mid' : ''}" style="width:${Math.round(r.rate / max * 100)}%"></span></span>
+        <span class="bar-track"><span class="bar-fill ${r.rate >= 0.4 ? 'high' : r.rate >= 0.2 ? 'mid' : ''}" style="width:${Math.round(r.rate * 100)}%"></span></span>
         <span class="bar-num">${Math.round(r.rate * 100)}%（${r.n} 次）</span>
       </div>`).join('');
   }
@@ -151,14 +160,14 @@
     const colorOf = t => t === 'quiz' ? '#175cd3' : t === 'game' ? '#0e7a46' : t === 'range' ? '#7c3aed' : t === 'drill' ? '#d97706' : '#b54708';
     return `
       <div class="trend-wrap">
-        <h3 style="font-size:14px;margin-bottom:6px">📈 最近 ${pts.length} 次训练成绩走势</h3>
+        <h3 style="font-size:14px;margin-bottom:6px">最近 ${pts.length} 次训练成绩走势</h3>
         <svg viewBox="0 0 ${W} ${H}" class="trend-svg" preserveAspectRatio="none">
           <line x1="${PAD}" y1="${yy(80)}" x2="${W - PAD}" y2="${yy(80)}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
           <line x1="${PAD}" y1="${yy(55)}" x2="${W - PAD}" y2="${yy(55)}" stroke="#e2e8f0" stroke-dasharray="4 4"/>
           <text x="2" y="${yy(80) + 4}" font-size="10" fill="#9ca3af">80</text>
           <text x="2" y="${yy(55) + 4}" font-size="10" fill="#9ca3af">55</text>
           <path d="${line}" fill="none" stroke="#94a3b8" stroke-width="2"/>
-          ${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${yy(p.score).toFixed(1)}" r="4" fill="${colorOf(p.type)}"><title>${TYPE_CN[p.type]} ${p.score} 分</title></circle>`).join('')}
+          ${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${yy(p.score).toFixed(1)}" r="4" fill="${colorOf(p.type)}"><title>${esc(TYPE_CN[p.type])} ${p.score} 分</title></circle>`).join('')}
         </svg>
         <div class="trend-legend">
           <span><i style="background:#175cd3"></i>题库</span>
@@ -170,178 +179,319 @@
       </div>`;
   }
 
-  /* ---------- 列表 ---------- */
-  function render() {
-    const s = window.Store.stats();
-    $('#history-panel').innerHTML = `
-      ${renderStats()}
-      <div class="panel">
-        <h2>历史记录</h2>
-        <p class="sub">所有训练自动存档（保存在浏览器本地），点击任意记录展开详情，定位你的打法漏洞。</p>
-        <div class="quiz-stats">
-          <span class="stat-chip">共 ${s.total} 条记录</span>
-          <span class="stat-chip">题库 ${s.quizCount} 场${s.quizAvg !== null ? ` · 均分 ${s.quizAvg}` : ''}</span>
-          <span class="stat-chip">对局 ${s.gameCount} 场${s.gameAvg !== null ? ` · 均分 ${s.gameAvg}` : ''}</span>
-          <span class="stat-chip">听牌 ${s.drawCount} 组${s.drawAvg !== null ? ` · 均分 ${s.drawAvg}` : ''}</span>
-          <span class="stat-chip">场景 ${s.drillCount} 组${s.drillAvg !== null ? ` · 均分 ${s.drillAvg}` : ''}</span>
-          <span class="stat-chip">范围 ${s.rangeCount} 组${s.rangeAvg !== null ? ` · 均分 ${s.rangeAvg}` : ''}</span>
+  function jump(node) {
+    if (!node) return;
+    node.focus({preventScroll:true});
+    node.scrollIntoView({block:'start'});
+  }
+
+  function render({favorites=false,ref} = {}) {
+    const records = Store.loadAll();
+
+    const panel = $('#history-panel');
+    panel.onclick = null;
+    if (favorites) return showFavorites(panel,records);
+    panel.innerHTML = `
+      <div class="h-intro"><div class="h-width">
+        <h1>最近能独立做出哪些判断？</h1>
+        <p>按最近练过的题型看实际表现。限时、提示和超时分开记录，旧档只在历史中展示。</p>
+        <div class="h-tools">
+          <select id="h-days" aria-label="能力观察时间范围">
+            <option value="30">近 30 天的练习</option><option value="7">近 7 天的练习</option><option value="all">全部已存练习</option>
+          </select>
+          <button class="gold-link" id="h-all">查看全部训练记录 ↓</button>
         </div>
+      </div></div>
+      <section class="h-width h-observations" aria-label="能力观察">
+        <div class="h-columns" aria-hidden="true"><span>能力</span><span>最近练习</span><span>判断依据</span><span>可选练习</span></div>
+        <div id="h-observed" aria-live="polite"></div>
+        <p class="h-help">只统计已保存的练习，重复作答分别计次。实战请在具体决定下查看点评。</p>
+      </section>
+      <section class="h-width h-records">
+        <div class="h-tools"><h2 tabindex="-1" id="h-heading">历史记录 · ${records.length} 条</h2>
+          <button class="gold-link" id="h-stats-link">查看训练诊断 ↓</button></div>
+        <p class="h-help">本机保留最近 500 条。复练完成后会另存一组，实战重答不计分。</p>
         <div class="filters">
-          <div class="filter-group">
-            <label>类型</label>
-            <select id="h-type">
-              <option value="all">全部类型</option>
-              <option value="quiz">题库训练</option>
-              <option value="draw">听牌特训</option>
-              <option value="drill">场景特训</option>
-              <option value="range">范围测验</option>
-              <option value="game">自由对局</option>
-            </select>
-          </div>
-          <div class="filter-group">
-            <label>时间范围</label>
-            <select id="h-range">
-              ${Object.entries(RANGE).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('')}
-            </select>
-          </div>
+          <label class="filter-group">类型<select id="h-type"><option value="all">全部类型</option>
+            ${Object.entries(TYPE_CN).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+          <label class="filter-group">时间范围<select id="h-range">
+            ${Object.entries(RANGE).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('')}</select></label>
+          <label class="filter-group">计时方式<select id="h-mode">
+            <option value="all">全部方式</option><option value="on">限时</option><option value="off">不限时</option><option value="unknown">未记录</option>
+          </select></label>
           <button class="btn danger" id="h-clear">清空全部记录</button>
         </div>
         <div id="h-list"></div>
-      </div>`;
-
-    $('#h-type').addEventListener('change', renderList);
-    $('#h-range').addEventListener('change', renderList);
-    $('#h-clear').addEventListener('click', () => {
-      if (confirm('确定清空全部训练记录？此操作不可恢复。')) { window.Store.clear(); openId = null; render(); }
+        <div id="h-stats" tabindex="-1"></div>
+      </section>`;
+    const observe = () => Observations.render($('#h-observed'),records,$('#h-days').value,locate);
+    $('#h-days').onchange = observe;
+    $('#h-all').onclick = () => { resetFilters(); renderList(); jump($('#h-heading')); };
+    $('#h-stats-link').onclick = () => jump($('#h-stats'));
+    for (const id of ['#h-type','#h-range','#h-mode']) $(id).addEventListener('change',()=>{
+      openId = null;
+      renderList();
     });
+    $('#h-clear').addEventListener('click', () => {
+      if (!confirm('清空本浏览器下的所有训练记录、备份和收藏？未完成的练习与偏好会保留。此操作不可恢复。')) return;
+      if (Store.clear()) Evidence.clearFavorites();
+      openId = null;
+      render();
+    });
+    observe();
     renderList();
+    if (ref) locate(ref);
+  }
+
+  function resetFilters() {
+    for (const id of ['#h-type','#h-range','#h-mode']) $(id).value = 'all';
+  }
+
+  function findRef(records,ref) {
+    if (!ref.sessionId) return null;
+    const record = records.find(r=>session(r) === ref.sessionId);
+    const d = record?.details?.[ref.index];
+    if (!d || !Number.isSafeInteger(ref.index) || ref.index < 0) return null;
+    if (ref.decision != null && (record.type !== 'game' || !Number.isSafeInteger(ref.decision)
+      || ref.decision < 0 || !d.reviews?.[ref.decision])) return null;
+    return record;
+  }
+
+  function locate(ref) {
+    const record = findRef(Store.loadAll(),ref);
+    if (!record) return Store.warn('找不到这条记录或对应决定，可能已过期。');
+    resetFilters();
+    openId = record.id;
+    renderList();
+    const selector = `#h-list [data-item="${ref.index}"]` +
+      (ref.decision == null ? '' : ` [data-coach-row="${ref.decision}"]`);
+    const target = $(selector);
+    if (!target) return Store.warn('这条记录无法定位到指定的决定。');
+    target.tabIndex = -1;
+    target.classList.add('h-target');
+    // App 在切换视图后会复位页面滚动位置。
+    requestAnimationFrame(()=>{ if (target.isConnected) jump(target); });
   }
 
   function renderList() {
     const type = $('#h-type').value;
     const range = RANGE[$('#h-range').value] || RANGE.all;
+    const mode = $('#h-mode').value;
     const filter = {};
     if (type !== 'all') filter.type = type;
     if (range.days !== null) {
       const now = new Date();
-      const from = range.days === 0
+      filter.from = range.days === 0
         ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
         : Date.now() - range.days * 864e5;
-      filter.from = from;
     }
-    const records = window.Store.query(filter);
-
+    const records = Store.query(filter).filter(r =>
+      (!filter.from || Number.isFinite(r.ts)) &&
+      (!mode || mode === 'all' || mode === (r.timed === true ? 'on' : r.timed === false ? 'off' : 'unknown')));
+    const list = $('#h-list');
+    $('#h-stats-link').hidden = !records.length;
+    $('#h-stats').innerHTML = renderStats(records);
     if (!records.length) {
-      $('#h-list').innerHTML = '<div class="empty">暂无符合条件的记录。去「题库训练」「听牌特训」或「自由练习」完成一次训练后会自动存档。</div>';
+      list.innerHTML = '<div class="empty">暂无符合条件的记录。完成一组练习或查看实战总结后，记录会出现在这里。</div>';
       return;
     }
-
-    $('#h-list').innerHTML = records.map(r => {
+    list.innerHTML = records.map(r => {
       const score = recordScore(r);
-      const summary = r.type === 'quiz'
-        ? `${r.count} 题 · ${r.good}/${r.count} 题优秀`
-        : r.type === 'draw'
-          ? `${r.count} 题 · 答对 ${r.good}/${r.count}`
-        : r.type === 'range'
-          ? `${r.count} 题 · ${r.good}/${r.count} 题优秀（≥80）`
-          : r.type === 'drill'
-            ? `${r.count} 题 · ${r.good}/${r.count} 题优秀`
-            : `${r.hands} 手 · 总盈亏 ${r.totalDelta >= 0 ? '+' : ''}${r.totalDelta}BB · 优秀 ${r.goodActions} / 失误 ${r.badActions}`;
-      return `
-        <div class="record" data-id="${r.id}">
-          <div class="r-top">
-            <span class="tag ${TYPE_CLS[r.type] || 'quiz'}">${TYPE_CN[r.type] || r.type}</span>
+      const game = r.type === 'game';
+      const summary = game
+        ? `${r.hands} 手 · 总盈亏 ${r.totalDelta >= 0 ? '+' : ''}${r.totalDelta} BB · 优秀 ${r.goodActions} / 失误 ${r.badActions}`
+        : `${r.count} ${r.variant ? '手' : '题'} · ${r.type === 'draw' ? '答对' : '优秀'} ${r.good}/${r.count}`;
+      const mode = r.timed === true ? '限时' : r.timed === false ? '不限时' : '计时未知';
+      const open = openId === r.id;
+      return `<div class="record" data-id="${esc(r.id)}">
+          <button class="r-top" aria-expanded="${open}">
+            <span class="tag">${esc(TYPE_CN[r.type])}</span>
             <b>${esc(r.title)}</b>
-            <span class="score-pill ${scoreCls(score)}">${score == null ? '—' : score + ' 分'}</span>
+            <span class="score-pill ${scoreCls(score)}">${score == null ? '—' : esc(score) + ' 分'}</span>
             <span class="r-time">${fmtTime(r.ts)}</span>
-          </div>
-          <div class="r-summary">${esc(summary)}</div>
-          ${openId === r.id ? renderDetail(r) : ''}
+          </button>
+          <div class="r-summary">${r.v !== 2 ? '旧档 · ' : ''}${mode} · ${esc(summary)}</div>
+          ${open ? renderDetail(r) : ''}
         </div>`;
     }).join('');
-
-    document.querySelectorAll('.record').forEach(el => {
+    document.querySelectorAll('.record').forEach((el,i) => {
       el.addEventListener('click', ev => {
-        // 内部日志、按钮、推导展开等控件独立操作；只点记录标题/摘要才折叠。
         if (ev.target.closest('.detail-body, .lib-link')) return;
         openId = openId === el.dataset.id ? null : el.dataset.id;
         renderList();
-        if (openId) {
-          const node = document.querySelector(`.record[data-id="${openId}"]`);
-          if (node) node.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+        const button = document.querySelectorAll('#h-list .r-top')[i];
+        if (button) jump(button);
       });
     });
+    const opened = records.find(r => r.id === openId);
+    window.Coaching.bind($('#history-panel'),opened?.type === 'game' ? opened.details || [] : [],
+      {returnView:'history',returnLabel:'历史复盘'});
+    if (opened) bindDetail(opened);
+  }
+
+  function bindDetail(r) {
     document.querySelectorAll('#h-list .lib-link[data-lib]').forEach(btn =>
-      btn.addEventListener('click', ev => {
-        ev.stopPropagation();
-        window.Library.open(CAT_TO_LIB[btn.dataset.lib] || btn.dataset.lib, { returnView: 'history', returnLabel: '历史复盘' });
-      }));
-    const opened = records.find(r => r.id === openId && r.type === 'game');
-    window.Coaching.bind($('#history-panel'), opened?.details || [], {returnView:'history',returnLabel:'历史复盘'});
+      btn.onclick = () => window.Library.open(CAT_TO_LIB[btn.dataset.lib] || btn.dataset.lib,
+        { returnView:'history', returnLabel:'历史复盘' }));
+    if (r.type === 'game') {
+      const rows = Evidence.read(r);
+      document.querySelectorAll('#h-list [data-coach-row]').forEach(el=>{
+        const row = rows.find(x=>x.ref?.index === Number(el.dataset.coachHand) &&
+          x.ref.decision === Number(el.dataset.coachRow));
+        if (!row) return;
+        el.insertAdjacentHTML('beforeend',`<div class="h-actions"><span>${statusText(row)}</span>
+          ${favoriteButton(row.ref)}</div>`);
+      });
+    }
+    document.querySelectorAll('#h-list [data-save]').forEach(btn=>btn.onclick = () => {
+      const ref = {sessionId:session(r),index:Number(btn.dataset.save),
+        decision:btn.dataset.decision === '' ? null : Number(btn.dataset.decision)};
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      if (Evidence.setFavorite(ref,on)) {
+        btn.setAttribute('aria-pressed',String(on));
+        btn.textContent = on ? '已收藏' : '收藏';
+      }
+    });
+    document.querySelectorAll('#h-list [data-replay]').forEach(btn=>btn.onclick = () => replay(r,r.details[btn.dataset.replay]));
+  }
+
+  function favoriteButton(ref) {
+    if (!ref) return '';
+    const on = Evidence.isFavorite(ref);
+    return `<button class="btn" data-save="${ref.index}" data-decision="${ref.decision ?? ''}" aria-pressed="${on}">${on ? '已收藏' : '收藏'}</button>`;
+  }
+
+  function replayView(r,d) {
+    if (r.type === 'quiz' && window.QuizData?.QUESTIONS.some(q=>q.id === d.qid)) return 'quiz';
+    if (r.type === 'draw' && items(d.hole).length === 2 && [3,4].includes(items(d.board).length) &&
+        items(d.values).length && (d.type !== 'odds' || (d.pot > 0 && d.bet > 0))) return 'draws';
+    if (r.type === 'drill' && d.id) return d.cat === 'contrast' ? 'contrast' : 'drill';
+    if (r.type === 'range') {
+      const {posKey:p,actionKey:a} = d;
+      if (p === 'UTG' && ['call','3bet'].includes(a) || p === 'BB' && ['open','call3bet'].includes(a)) return;
+      if (window.RangeCore.POSITIONS.includes(p) && Object.hasOwn(RANGE_ACT_CN,a) && window.RangeCore.lookupRange(p,a)) return 'range';
+    }
+  }
+
+  function replay(r,d) {
+    const view = replayView(r,d);
+    if (view) window.App.switchView(view,{mode:'quiz',replay:d});
+  }
+
+  function replayButton(r,d,i) {
+    if (!replayView(r,d)) return '<span>原题资料不足或情境已失效，无法复练。</span>';
+    return `<button class="btn primary" data-replay="${i}">${r.v === 2 ? '重新练习' : '练当前版本'}</button>`;
+  }
+
+  function statusText(row) {
+    const state = Observations.status(row);
+    const parts = [state === '信息不全' ? '独立作答情况未知' : state];
+    if (row.hintUsed && state !== '用过提示') parts.push('用过提示');
+    if (row.elapsedMs != null) parts.push((row.elapsedMs / 1000).toFixed(1) + ' 秒');
+    return parts.join(' · ');
+  }
+
+  function describe(r,d) {
+    if (r.type === 'range') return `${esc(d.posKey)} · ${esc(RANGE_ACT_CN[d.actionKey] || d.actionKey)}`;
+    if (r.type === 'draw') return `${esc({outs:'数补牌',rule:'算胜率',odds:'赔率决策'}[d.type] || d.type)} · ${esc(STREET_CN[d.street] || '街道未知')}`;
+    if (r.type === 'quiz') return `${esc(d.category)} · ${esc(d.title)}${[1,2,3].includes(d.difficulty) ? ' · ' + '★'.repeat(d.difficulty) : ''}`;
+    return `${esc(DRILL_CAT_CN[d.cat] || d.cat)} · ${esc(d.title)}`;
+  }
+
+  function cardGroup(cards) {
+    return items(cards).filter(c=>typeof c === 'string' && /^[2-9TJQKA][shdc]$/.test(c)).map(c=>{
+      const {text,color} = window.PokerCore.cardDisplay(c);
+      return `<b class="h-card ${color}" aria-label="${text}">${text[0]}<br>${text[1]}</b>`;
+    }).join('');
+  }
+
+  function answer(r,d) {
+    if (r.type === 'range') {
+      const pct = n => Number.isFinite(n) ? n+'%' : '未知';
+      const diff = (k,title) => Array.isArray(d[k]) ? `<p>${title} · ${esc(d[k].join('、') || '无')}</p>` : '';
+      return `<p>精确率 ${pct(d.precision)} · 召回率 ${pct(d.recall)}</p>
+        ${diff('extra','多选')}${diff('miss','漏选')}`;
+    }
+    const chosen = d.timedOut ? '超时未作答' : d.answered === false ? '未作答' :
+      d.chosenLabel || ACT_CN[d.chosen] || d.chosen;
+    const best = d.bestLabel || ACT_CN[d.best] || d.best;
+    return `
+      ${d.hole || d.board ? `<div class="h-cards"><span>${cardGroup(d.hole)}</span><span>${cardGroup(d.board)}</span></div>` : ''}
+      ${d.opponent ? `<p>对手 · ${esc(d.opponent)}</p>` : ''}
+      ${Number.isFinite(d.pot) ? `<p>${d.bet ? '原' : ''}底池 ${esc(d.pot)} BB${d.bet ? ' · 对手下注 ' + esc(d.bet) + ' BB' : ''}</p>` : ''}
+      ${chosen || best ? `<p>你的选择　<b>${esc(chosen || '未记录')}</b>　题目建议　<b>${esc(best || '未记录')}</b></p>` : ''}
+      ${d.theory ? `<p class="r-theory">${esc(d.theory)}</p>` : ''}`;
   }
 
   function renderDetail(r) {
-    if (r.type === 'quiz') {
-      return `
-        <div class="detail-body">
-          ${(r.details || []).map((d, i) => `
-            <div class="review-item ${d.score >= 80 ? 'good' : d.score >= 45 ? 'mixed' : 'bad'}">
-              <div class="r-head">第 ${i + 1} 题 · ${esc(d.title)}（${esc(d.category)} · ${'★'.repeat(d.difficulty)}）— ${d.score} 分</div>
-              <div class="r-body">你的选择：<b>${ACT_CN[d.chosen] || d.chosen}</b>　最优选择：<b>${ACT_CN[d.best] || d.best}</b></div>
-              <div class="r-theory">📖 理论：${esc(d.theory)}
-                ${d.catKey ? `<button class="btn lib-link" data-lib="${d.catKey}">去读章节</button>` : ''}
-              </div>
-            </div>`).join('')}
-        </div>`;
-    }
-    if (r.type === 'draw') {
-      const typeName = { outs: '数补牌', rule: '算胜率', odds: '赔率决策' };
-      return `
-        <div class="detail-body">
-          ${(r.details || []).map((d, i) => `
-            <div class="review-item ${d.ok ? 'good' : 'bad'}">
-              <div class="r-head">第 ${i + 1} 题 · ${typeName[d.type] || d.type}（${d.street === 'turn' ? '转牌圈' : '翻牌圈'}）— ${d.ok ? '✅ 正确' : d.timedOut ? '⏰ 超时' : '❌ 错误'} · ${d.score} 分</div>
-            </div>`).join('')}
-        </div>`;
-    }
-    if (r.type === 'range') {
-      return `
-        <div class="detail-body">
-          ${(r.details || []).map((d, i) => `
-            <div class="review-item ${d.score >= 80 ? 'good' : d.score >= 50 ? 'mixed' : 'bad'}">
-              <div class="r-head">第 ${i + 1} 题 · ${esc(POS_CN[d.posKey] || d.posKey)} · ${esc(RANGE_ACT_CN[d.actionKey] || d.actionKey)} — ${d.score} 分</div>
-              <div class="r-body">精确率 ${d.precision}% · 召回率 ${d.recall}%${d.precision < 70 ? '（选多了：范围里混入了不该有的牌）' : d.recall < 70 ? '（漏选了：范围圈得太紧）' : ''}</div>
-            </div>`).join('')}
-        </div>`;
-    }
-    if (r.type === 'drill') {
-      return `
-        <div class="detail-body">
-          ${(r.details || []).map((d, i) => `
-            <div class="review-item ${d.ok ? 'good' : 'bad'}">
-              <div class="r-head">第 ${i + 1} 题 · ${esc(DRILL_CAT_CN[d.cat] || d.cat)} · ${esc(d.title)} — ${d.ok ? '✅ 优秀' : d.timedOut ? '⏰ 超时' : '❌ 错误'} · ${d.score} 分</div>
-            </div>`).join('')}
-        </div>`;
-    }
-    // game 记录
-    return `
-      <div class="detail-body">
-        ${(r.details || []).map((h, handIndex) => `
-          <div class="q-card coaching-reading history-coaching">
-            <div class="q-head">
-              <span class="badge cat">第 ${h.handNo} 手 · ${esc(h.heroHand)}</span>
-              ${h.aiHand ? `<span class="badge d2">AI：${esc(h.aiHand)}${h.aiMade ? ' · ' + esc(h.aiMade) : ''}</span>` : ''}
-              <span style="font-size:13px;color:var(--text-dim)">${esc(h.result)}（${h.heroDelta >= 0 ? '+' : ''}${h.heroDelta}BB）</span>
-              <span class="q-status" style="font-weight:700;color:${h.score >= 80 ? 'var(--green-dark)' : h.score >= 55 ? 'var(--amber)' : 'var(--red)'}">${h.score} 分</span>
-            </div>
-            ${window.Coaching.renderHand(h.reviews, handIndex)}
-            <details style="margin-top:8px">
-              <summary style="font-size:12px;color:var(--text-dim);cursor:pointer">完整行动日志</summary>
-              <div class="log-box" style="margin-top:6px">${(h.handLog || []).map(l => `<div>${esc(l)}</div>`).join('')}</div>
-            </details>
-          </div>`).join('')}
-      </div>`;
+    if (r.type === 'game') return `<div class="detail-body">
+      ${items(r.details).map((h,i) => !h ? '' : `
+        <div class="q-card coaching-reading history-coaching" data-item="${i}">
+          <div class="q-head">
+            <span class="badge cat">第 ${esc(h.handNo)} 手 · ${esc(h.heroHand)}</span>
+            ${h.aiHand ? `<span class="badge d2">AI：${esc(h.aiHand)}${h.aiMade ? ' · ' + esc(h.aiMade) : ''}</span>` : ''}
+            <span>${esc(h.result)}（${h.heroDelta >= 0 ? '+' : ''}${esc(h.heroDelta)} BB）</span>
+            <span class="q-status">${esc(h.score)} 分</span>
+          </div>
+          ${window.Coaching.renderHand(h.reviews,i)}
+          <details><summary>完整行动日志</summary><div class="log-box">
+            ${items(h.handLog).map(l => `<div>${esc(l)}</div>`).join('')}</div></details>
+        </div>`).join('')}</div>`;
+    return `<div class="detail-body">${Evidence.read(r).map(row=>{
+      const {detail:d,ref} = row;
+      if (!ref) return '';
+      const verdict = d.ok == null || d.timedOut ? '' : r.type === 'draw' ? (d.ok ? '正确' : '错误') :
+        (d.ok ? '符合题目建议' : '与题目建议不同');
+      const chapter = CAT_TO_LIB[d.catKey] || d.catKey;
+      return `<article class="review-item h-response" data-item="${ref.index}">
+        <h3>第 ${ref.index+1} ${d.cat === 'contrast' ? '手' : '题'} · ${describe(r,d)}</h3>
+        <div class="h-meta">${statusText(row)} · ${esc(d.score)} 分${d.bonus ? '（含速度奖励 +' + esc(d.bonus) + '）' : ''} ${verdict}</div>
+        ${answer(r,d)}
+        <div class="h-actions">${replayButton(r,d,ref.index)}${favoriteButton(ref)}
+        ${Object.hasOwn(LIB_LABEL,chapter) ? `<button class="btn lib-link" data-lib="${esc(chapter)}">去读章节</button>` : ''}</div>
+      </article>`;
+    }).join('')}</div>`;
+  }
+
+  function showFavorites(panel,records) {
+    const refs = Evidence.favorites();
+    const entries = refs.map(ref=>({ref,record:findRef(records,ref)}));
+    panel.innerHTML = `<section class="h-width h-favorites">
+      <div class="h-tools"><h1>我的收藏</h1><button class="gold-link" id="h-return">返回复盘 →</button></div>
+      <p class="h-help">${refs.length ? '收藏只保存原记录的位置。原记录过期后，收藏仍可移除。' :
+        '还没有收藏。在练习解析、实战或历史记录里，收藏想再想一次的决定。'}</p>
+      ${entries.map(({ref,record:r},i)=>{
+        const d = r?.details[ref.index];
+        const game = r?.type === 'game';
+        const title = !r ? '原记录已过期或无法定位' : game ?
+          '第 ' + (ref.index+1) + ' 手' + (ref.decision == null ? '' : ' · 第 ' + (ref.decision+1) + ' 个决定 · ' +
+            esc(STREET_CN[d.reviews?.[ref.decision]?.action?.street] || '街道未知')) :
+          '第 ' + (ref.index+1) + (d.cat === 'contrast' ? ' 手 · ' : ' 题 · ') + describe(r,d);
+        const blind = game && d.reviews?.[ref.decision]?.level && Evidence.context(r,ref);
+        return `<article class="h-fav">
+          <div><h3>${title}</h3>${r ? `<p>${fmtTime(r.ts)} · ${esc(r.title)}</p>` : ''}</div>
+          <div class="h-actions">
+            ${!r ? '' : game ? (blind ? `<button class="btn primary" data-blind="${i}">先自己重答</button>` :
+              '<span>缺少行动前快照或点评依据</span>') : replayButton(r,d,i)}
+            ${r ? `<button class="btn" data-locate="${i}">查看原记录</button>` : ''}
+            <button class="gold-link" data-remove="${i}">取消收藏</button>
+          </div></article>`;
+      }).join('')}</section>`;
+    $('#h-return').onclick = () => window.App.switchView('history');
+    document.querySelectorAll('#history-panel [data-remove]').forEach(btn=>btn.onclick = () => {
+      if (Evidence.setFavorite(refs[btn.dataset.remove],false)) showFavorites(panel,records);
+    });
+    document.querySelectorAll('#history-panel [data-locate]').forEach(btn=>btn.onclick = () =>
+      window.App.switchView('history',{ref:refs[btn.dataset.locate]}));
+    document.querySelectorAll('#history-panel [data-replay]').forEach(btn=>btn.onclick = () => {
+      const {record,ref} = entries[btn.dataset.replay];
+      replay(record,record.details[ref.index]);
+    });
+    document.querySelectorAll('#history-panel [data-blind]').forEach(btn=>btn.onclick = ev => {
+      ev.stopPropagation();
+      const {record,ref} = entries[btn.dataset.blind];
+      if (!window.Coaching.openFavorite(panel,record,ref,btn)) Store.warn('当前记录无法重建这次决定。');
+    });
   }
 
   window.History = { render };
