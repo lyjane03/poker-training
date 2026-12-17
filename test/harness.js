@@ -39,7 +39,7 @@ function makeEl(tag) {
       contains(c) { return this._set.has(c); }
     },
     addEventListener(ev, fn) { (handlers[ev] ||= []).push(fn); },
-    focus() {}, scrollIntoView() {},
+    focus() {}, scrollIntoView() {}, setAttribute(k,v) {this[k]=v;},
     click() {
       // 模拟真实点击：新渲染的元素只触发本次渲染后绑定的 handler
       (handlers.click || []).forEach(fn => fn());
@@ -76,7 +76,10 @@ Object.defineProperty(tableEl, 'innerHTML', {
 Object.defineProperty(tableEl, 'childNodes', {get:()=>[{html:currentTableHTML,interactive}]});
 tableEl.replaceChildren = snapshot => { currentTableHTML=snapshot.html; interactive=snapshot.interactive; };
 
+tableEl.querySelector = sel => sel.startsWith('#') ? interactive.find(el => el.id === sel.slice(1)) : null;
+tableEl.querySelectorAll = sel => document.querySelectorAll(sel);
 global.document = {
+  addEventListener() {},
   querySelector(sel) {
     if (sel === '#game-table') return tableEl;
     // 静态元素（#game-home 等）直接复用；id 选择器优先从最近渲染中找
@@ -110,11 +113,11 @@ function flushTimers() {
 }
 
 /* ---------- 加载产品代码 ---------- */
-for (const f of ['cards.js', 'range-core.js', 'store.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
+for (const f of ['cards.js', 'range-core.js', 'store.js', 'table.js', 'evidence.js', 'game-strategy.js', 'game.js', 'coaching.js']) {
   let source = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
   if (f === 'game.js') {
     // 只在隔离 mock 中构造短筹码局面；正式版仍从 100BB 开始，且没有测试状态入口。
-    source = source.replace(/\}\)\(\);\s*$/, 'window.__snapshotFixture = { use(s) { state = s; render(); } };\n})();');
+    source = source.replace(/\}\)\(\);\s*$/, 'window.__snapshotFixture = { reset() { state = null; }, use(s) { state = s; render(); } };\n})();');
     assert.match(source, /window\.__snapshotFixture/);
   }
   (0, eval)(source);
@@ -124,6 +127,7 @@ for (const f of ['cards.js', 'range-core.js', 'store.js', 'game-strategy.js', 'g
 let stuck = 0, finished = 0;
 
 function startMatch(hands) {
+  window.__snapshotFixture.reset();
   const handsSel = makeEl('select');
   handsSel.value = String(hands);
   staticEls.set('#game-hands', handsSel);
@@ -136,7 +140,7 @@ function startMatch(hands) {
 // 点击前记录实际渲染的价格、位置、筹码、合法控件和快捷尺度；不是从快照倒推界面。
 function observeDecision() {
   const heroHTML = currentTableHTML.match(/data-seat="0" data-position="([A-Z]+)"[^>]*>([\s\S]*?)data-seat="1"/);
-  const boardHTML = currentTableHTML.match(/class="board-area"[\s\S]*?data-seat="0"/)[0];
+  const boardHTML = currentTableHTML.split('class="board-area tv-board"')[1].split('class="tv-panel"')[0];
   assert.ok(heroHTML, '缺少玩家座位');
   const input = interactive.find(e => e.id === 'raise-amt');
   let suggested = null, presets = [];
@@ -147,13 +151,13 @@ function observeDecision() {
     presets = interactive.filter(e => e.dataset.size).map(e => { e.click(); return Number(input.value); });
     input.value = priorValue;
   }
-  const callMatch = currentTableHTML.match(/data-act="call">跟注 ([\d.]+)BB/);
+  const callMatch = currentTableHTML.match(/data-act="call"><kbd>1<\/kbd><span>跟注 ([\d.]+) BB/);
   const betMatch = heroHTML[2].match(/本街 ([\d.]+) BB/);
   return {
     position: heroHTML[1],
-    stack: Number(heroHTML[2].match(/class="chips">([\d.]+) BB/)[1]),
+    stack: Number(heroHTML[2].match(/class="tv-stack">([\d.]+) BB/)[1]),
     bet: betMatch ? Number(betMatch[1]) : 0,
-    pot: Number(boardHTML.match(/class="pot">([\d.]+) BB/)[1]),
+    pot: Number(boardHTML.match(/class="tv-pot">[^]*?<strong>([\d.]+) BB/)[1]),
     boardCount: (boardHTML.match(/class="pcard /g) || []).length,
     callCost: callMatch ? Number(callMatch[1]) : 0,
     actions: interactive.filter(e => e.dataset.act).map(e => e.dataset.act),
@@ -216,7 +220,7 @@ function checkSettlement() {
   const checkPositions = expected => {
     const seats = Array.from(currentTableHTML.matchAll(/data-seat="(\d)" data-position="([A-Z]+)"/g), m => [Number(m[1]), m[2]]);
     assert.deepEqual(seats, expected.map((position, idx) => [idx, position]));
-    assert.match(currentTableHTML, /class="seats-grid club-felt"/);
+    assert.match(currentTableHTML, /class="club-felt tv-felt/);
     assert.equal((currentTableHTML.match(/class="dealer-marker"/g) || []).length, 1);
   };
   const firstPositions = ['BTN', 'SB', 'BB', 'UTG', 'MP', 'CO'];
@@ -328,8 +332,8 @@ function checkSnapshotFixtures() {
   window.__snapshotFixture.use(short);
   const shortUI = observeDecision();
   assert.deepEqual(shortUI.actions, ['call', 'fold']);
-  assert.match(currentTableHTML, /跟注 4BB（全下）/);
-  assert.match(currentTableHTML, /还差 9BB.*后手只能跟注 4BB/);
+  assert.match(currentTableHTML, /跟注 4 BB（全下）/);
+  assert.match(currentTableHTML, /还差 9 BB.*后手只能跟注 4 BB/);
   interactive.find(e => e.dataset.act === 'call').click();
   const shortAction = short.results[0].reviews[0].action;
   const shortCtx = checkDecision(shortAction, shortUI);
@@ -365,7 +369,7 @@ function checkCoachingFlow() {
     const notes = currentTableHTML;
     const panel={hidden:true,innerHTML:''};
     const row={dataset:{coachHand:'0',coachRow:'1'},querySelector:()=>panel};
-    const amount={value:'9'}, error={textContent:''};
+    const amount=Object.assign(makeEl('input'),{value:'9'}), error={textContent:''};
     tableEl.querySelector=sel=>sel==='[data-coach-amount]'?amount:sel==='[data-coach-error]'?error:makeEl();
     function click(dataset) {
       const btn=Object.assign(makeEl('button'),{dataset,textContent:'',setAttribute(k,v){this[k]=v;},closest(sel){return sel==='button'?this:sel==='[data-coach-row]'?row:null;}});
@@ -513,7 +517,7 @@ for (let round = 0; round < rounds; round++) {
       const input = interactive.find(e => e.id === 'raise-amt');
       if (input) {
         const callBtn = btns.find(b => b.dataset.act === 'call');
-        const cm = callBtn && currentTableHTML.match(/data-act="call">跟注 ([\d.]+)BB/);
+        const cm = callBtn && currentTableHTML.match(/data-act="call"><kbd>1<\/kbd><span>跟注 ([\d.]+) BB/);
         const toCall = cm ? Number(cm[1]) : 0;
         input.value = String(toCall + 2 + Math.floor(Math.random() * 6));
       }
