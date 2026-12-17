@@ -121,7 +121,7 @@
   });
   back.onclick = () => { if (source) switchView(source.name, {mode:source.mode}); };
   $('#favorites').onclick = () => switchView('history', {favorites:true});
-  $('#show-demo').onclick = () => { source = null; demo = true; switchView('practice'); };
+  $('#mobile-demo').onclick = $('#show-demo').onclick = () => { source = null; demo = true; switchView('practice'); };
   window.App = { switchView, canStart, current: () => current };
   demo = !Evidence.preferences().demoSeen && !Evidence.loadDraft() && !Store.loadAll().length;
   switchView('practice');

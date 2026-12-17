@@ -90,6 +90,9 @@ async function runScreen(width, height) {
       await shot(`routes-${width}-demo`, false);
       await click('#skip-demo');
       await check('practice', ['[data-open=quiz]'], 'skip');
+      await click(width <= 720 ? '#mobile-demo' : '#show-demo');
+      await check('practice', ['#skip-demo','[data-open=contrast]'], 'demo-again');
+      await click('#skip-demo');
       await children('practice', practice);
       await enter('game', ['#game-hands', '#game-start']);
       await enter('history', ['#h-type', '#h-range', '#h-list']);

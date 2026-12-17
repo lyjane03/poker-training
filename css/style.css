@@ -936,6 +936,8 @@ body { min-height:100svh; background:var(--side); }
   #favorites span { display:none; }
   .nav-end { gap:8px; }
 }
+#mobile-demo { display:none; }
 @media(max-width:720px) {
   #show-demo { display:none; }
+  #daily:not(:has(#skip-demo)) + .choices #mobile-demo { display:block; margin:20px auto 0; }
 }
