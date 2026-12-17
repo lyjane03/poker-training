@@ -79,11 +79,11 @@
     const raise = ctx.legal.raise;
     const labels = {
       check:'过牌', fold:'弃牌', call:`跟注 ${bb(ctx.callCost)}${ctx.callCost === ctx.stack ? '（全下）' : ''}`,
-      raise:raise && raiseTitle(ctx, raise.suggested)
+      raise:raise && raiseTitle(ctx, live ? raise.suggested : 0)
     };
     const buttons = ctx.legal.actions.map((type,i)=>`<button type="button" class="tv-option" data-${live?'act':'coach-act'}="${esc(type)}"><kbd>${i+1}</kbd><span${type === 'raise' ? live ? ' id="play-total"' : ' data-coach-total' : ''}>${labels[type]}</span></button>`).join('');
     const sizing = raise ? `<div class="play-sizing">
-      <label class="raise-box">本次追加 <input type="number" inputmode="decimal" ${live?'id="raise-amt"':'data-coach-amount'} value="${raise.suggested}" step="any" min="${raise.minExclusive}" max="${raise.max}"> BB</label>
+      <label class="raise-box">本次追加 <input type="number" inputmode="decimal" ${live?'id="raise-amt"':'data-coach-amount'} value="${live ? raise.suggested : ''}" step="any" min="${raise.minExclusive}" max="${raise.max}"> BB</label>
       <div class="size-chips">${raise.presets.map((n,i)=>`<button type="button" class="chip" ${live?`data-size="${[.5,.66,1,1.5][i]}"`:`data-coach-preset="${i}"`} title="追加 ${bb(n)}">${['½ 池','⅔ 池','满池','1.5 池'][i]}</button>`).join('')}</div>
       </div>` : '';
     return `<div class="play-controls ${live?'action-bar':'coach-choices'}">
