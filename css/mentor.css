@@ -21,6 +21,7 @@
   background:transparent; color:white; text-align:left; border:0; border-top:1px solid #ffffff50;
 }
 .mn-row:last-child { border-bottom:1px solid #ffffff50; }
+.mn-row.mn-cited { box-shadow:inset 3px 0 var(--gold); padding-left:10px; background:#ffffff13; }
 .mn-row:hover { background:#ffffff0e; }
 .mn-row small,.mn-details small { display:block; color:var(--muted); font-weight:500; margin-top:.25em; line-height:1.6; }
 .mn-hand,.mn-cards { display:flex; align-items:center; gap:clamp(6px,1vw,18px); }

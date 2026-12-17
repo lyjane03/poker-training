@@ -2,10 +2,10 @@
 (function () {
   'use strict';
   const { MentorCore:Core, TableView, Store } = window;
-  const { groups } = Core;
+  const { groups, targets } = Core;
   const variants = Object.keys(groups);
   const next = v => variants[(variants.indexOf(v)+1) % variants.length];
-  const start = variant => App.switchView('contrast',{ variant });
+  const start = variant => variants.includes(variant) ? App.switchView('contrast',{ variant }) : App.switchView(variant,{mode:'quiz'});
   const esc = s => String(s ?? '').replace(/[&<>"']/g,
     c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
   const active = node => node.isConnected && !!node.closest('.view.active');
@@ -24,7 +24,7 @@
   function evidence(rows) {
     return rows.map(({ fact, ref, ts },i) => {
       const date = new Date(ts);
-      const time = date.getMonth()+1 + ' 月 ' + date.getDate() + ' 日';
+      const time = date.getMonth()+1 + '月' + date.getDate() + '日';
       const hand = fact.hole ? [fact.hole,fact.board].map(c => c.length ?
         '<span class="mn-cards">' + c.map(TableView.card).join('') + '</span>' : '').join('') : '';
       const action = answer(fact);
@@ -52,7 +52,7 @@
       if (!status.isConnected) return;
       if (!ok) { status.textContent = unavailable; return; }
       status.textContent = scope === 'review' ? '仅在本机使用当前行动前的公开信息和你的手牌。' :
-        '仅在本机使用' + (scope === 'explain' ? '本题与' : '') + '下列练习信息' + (thought ? '和这次自述' : '') + '。';
+        '仅在本机使用' + (scope === 'explain' ? '本题与' : '') + '这里的练习信息' + (thought ? '和这次自述' : '') + '。';
       const run = document.createElement('button');
       run.className = 'gold-link mn-ask';
       run.textContent = scope === 'home' ? thought ? '按我的想法重新建议' : '请本机教练建议' : '请本机教练解读';
@@ -71,9 +71,10 @@
 
   function interpretation(result, rows) {
     const { ref, fact } = rows[result.index];
+    const reason = fact.mode === 'review' ? '行动前' : fact.topic + (fact.percent ? ' · 约 ' + fact.percent + '% 底池' : '');
     return `<strong class="accent">本机教练 · ${esc(result.stage)}</strong>
       <p>${esc(result.question)}</p>
-      ${ref ? `<button class="mn-source gold-link" data-evidence="${result.index}">依据 · ${esc(fact.topic)} · 第 ${ref.index+1} 项 ›</button>` :
+      ${ref ? `<button class="mn-source gold-link" data-evidence="${result.index}">依据 · ${esc(reason)} · 第 ${ref.index+1} ${fact.mode === 'contrast' ? '手' : '题'} ›</button>` :
         '<small>依据 · ' + esc(fact.topic) + '</small>'}`;
   }
 
@@ -131,24 +132,23 @@
         <div class="mn-model"></div>
         <div class="mn-note">${thought ? '' : '<button class="gold-link mn-add">＋ 补充我的想法</button>'}</div>
         <div class="mn-pick">
-          <h3>${changed ? '可选调整' : '当前练习'} · ${groups[proposed].label}</h3>
-          ${changed ? '<p>' + groups[proposed].purpose + '</p>' : ''}
+          <h3>${changed ? '可选调整' : '当前练习'} · ${targets[proposed].label}</h3>
+          ${changed ? '<p>' + targets[proposed].purpose + '</p>' : ''}
           <div class="mn-actions">
-            <button class="gold-btn mn-start">${changed ? '改练这 3 手' : '练 3 手'}</button>
+            <button class="gold-btn mn-start">${!variants.includes(proposed) ? '去选题' : changed ? '改练这 3 手' : '练 3 手'}</button>
             ${changed ? '<button class="gold-link mn-keep">保留原练习</button>' : ''}
           </div>
           <div class="mn-actions">${variants.filter(v => v !== proposed && v !== variant).map(v =>
             '<button class="gold-link" data-variant="' + v + '">自选 · ' + groups[v].label + '</button>').join('')}</div>
         </div>`;
+      daily.querySelectorAll('.mn-row').forEach((b,i) => b.classList.toggle('mn-cited',i === result?.index));
       bindEvidence(panel,rows);
       panel.querySelector('.mn-start').onclick = () => start(proposed);
       if (changed) panel.querySelector('.mn-keep').onclick = () => start(variant);
       panel.querySelectorAll('[data-variant]').forEach(b => { b.onclick = () => start(b.dataset.variant); });
       if (!result && rows.length) ask(panel,rows,'home',value => { result = value; show(); },thought,variant);
-      if (!rows.length) panel.querySelector(".mn-model").textContent = "暂无练习依据，只在本页保留想法，可自行选题。";
-      if (thought) {
-        return;
-      }
+      if (!rows.length) panel.querySelector('.mn-model').textContent = "暂无练习依据，只在本页保留想法，可自行选题。";
+      if (thought) return;
       panel.querySelector('.mn-add').onclick = () => {
         panel.querySelector('.mn-model').replaceChildren();
         const note = panel.querySelector('.mn-note');
