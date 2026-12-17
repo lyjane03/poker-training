@@ -69,7 +69,8 @@
   // 只取近期能回跳的练习。限时可与另一维度交叉，同一道题只作为一次证据。
   function recent(records, dimension, days = 30, now = Date.now()) {
     const cutoff = days === 'all' ? 0 : now - Number(days) * 86400000;
-    const rows = [], seen = new Set();
+    const rows = [], seen = new Set(), sample = new Set(), order = new Map();
+    const represented = new Set();
     for (const record of records) {
       if (record?.v !== 2 || record.type === 'game' || !Number.isFinite(record.ts) || record.ts < cutoff || record.ts > now) continue;
       for (const row of window.Evidence.read(record)) {
@@ -79,11 +80,26 @@
         const fact = practice(row.detail,row.timed);
         if (!fact || (dimension && !(dimension === 'speed' ? fact.timed : fact.dimension === dimension))) continue;
         seen.add(key);
-        rows.push({ fact, ref:row.ref, ts:record.ts });
-        if (rows.length === 6) return rows;
+        if (!order.has(row.ref.sessionId)) order.set(row.ref.sessionId,order.size);
+        const entry = { fact, ref:row.ref, ts:record.ts };
+        // 首页保留各维度的最近一项，其余展示最近记录。单项查看时只取该项。
+        if (rows.length < 6) rows.push(entry);
+        if (dimension) {
+          if (rows.length === 6) return rows;
+          continue;
+        }
+        for (const key of fact.timed ? [fact.dimension,'speed'] : [fact.dimension]) {
+          if (!represented.has(key)) sample.add(entry);
+          represented.add(key);
+        }
       }
+      if (rows.length === 6 && represented.size === 4) break;
     }
-    return rows;
+    for (const entry of rows) {
+      if (sample.size === 6) break;
+      sample.add(entry);
+    }
+    return Array.from(sample).sort((a,b) => order.get(a.ref.sessionId) - order.get(b.ref.sessionId) || a.ref.index - b.ref.index);
   }
 
   function decision(ctx) {
@@ -180,9 +196,16 @@
   const config = () => ({
     expectedInputs:[{ type:'text', languages:['zh'] }], expectedOutputs:[{ type:'text', languages:['zh'] }]
   });
-  async function available() {
-    try { return await window.LanguageModel?.availability(config()) === 'available'; }
-    catch { return false; }
+  async function available(timeout = 2500) {
+    let timer;
+    try {
+      const status = await Promise.race([
+        window.LanguageModel?.availability(config()),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null),timeout); })
+      ]);
+      return status === 'available';
+    } catch { return false; }
+    finally { clearTimeout(timer); }
   }
 
   function request(rows, scope, thought, variant) {
@@ -236,7 +259,12 @@
     try {
       return await Promise.race([run(),new Promise(resolve => { timer = setTimeout(() => resolve(null),timeout); })]);
     } catch { return null; }
-    finally { clearTimeout(timer); controller.abort(); session?.destroy?.(); }
+    finally {
+      clearTimeout(timer);
+      controller.abort();
+      try { session?.destroy?.(); }
+      catch { return null; }
+    }
   }
   window.MentorCore = { dimensions, groups, targets, practice, decision, recent, available, suggest };
 })();

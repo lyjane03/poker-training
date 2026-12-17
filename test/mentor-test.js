@@ -29,6 +29,10 @@ const records = [
 const before = JSON.stringify(records);
 const rows = C.recent(records,null,30,now);
 assert.equal(rows.length,6);
+const mixed = C.recent([record('draw',Array(9).fill(draw),'long'),...records]);
+assert.equal(mixed.length,6);
+assert.ok(mixed.some(r => r.fact.dimension === 'opponent'));
+assert.ok(mixed.some(r => r.fact.dimension === 'strategy'));
 assert.equal(C.recent(records,'math').length,2);
 assert.equal(C.recent(records,'opponent').length,1);
 assert.equal(C.recent(records,'speed').length,2);
@@ -96,6 +100,8 @@ async function run() {
     assert.equal(await ask(),null);
   }
   assert.equal(created,0);
+  window.LanguageModel = {availability:() => new Promise(()=>{})};
+  assert.equal(await C.available(10),false);
   window.LanguageModel = fake;
   const first = await ask();
   assert.equal(first.index,1);

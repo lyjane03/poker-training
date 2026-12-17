@@ -14,7 +14,7 @@
   const label = (fact) => [
     fact.timed == null ? '计时未知' : fact.timed ? '限时' : '学习',
     fact.timedOut ? '超时' : fact.answered === false ? '未作答' : fact.answered == null ? '作答未知' :
-      fact.hintUsed == null ? '提示未知' : fact.hintUsed ? '用过提示' : fact.timedOut === false ? '独立完成' : '超时未知'
+      fact.hintUsed == null ? '提示未知' : fact.hintUsed ? '用过提示' : fact.timedOut !== false ? '超时未知' : fact.timed == null ? '未用提示' : '独立完成'
   ].join(' · ');
   function answer(fact) {
     if (fact.timedOut || !fact.answered) return '';
@@ -111,7 +111,7 @@
         <button class="gold-link mn-back">←　回到练习</button>
         <h1>为什么练「${group.label}」？</h1>
         <p>${group.purpose}</p>
-        ${rows.length ? `<h3>近 30 天练习摘录</h3><p>选一条回看原记录。不同题型和作答条件分开看。</p>${evidence(rows)}` :
+        ${rows.length ? `<h3>近 30 天练习摘录</h3><p>每项能力先选最近一次，再补入近期练习。选一条回看。</p>${evidence(rows)}` :
           '<h3>还没有近期可核对的练习</h3><p>可以先试做三手。完成后，再来对照你的选择。早期记录仍可在复盘里查看。</p>'}
       </div>
       <aside class="mn-plan"></aside>
@@ -147,7 +147,7 @@
       if (changed) panel.querySelector('.mn-keep').onclick = () => start(variant);
       panel.querySelectorAll('[data-variant]').forEach(b => { b.onclick = () => start(b.dataset.variant); });
       if (!result && rows.length) ask(panel,rows,'home',value => { result = value; show(); },thought,variant);
-      if (!rows.length) panel.querySelector('.mn-model').textContent = "暂无练习依据，只在本页保留想法，可自行选题。";
+      if (!rows.length) panel.querySelector('.mn-model').textContent = '暂无练习依据，只在本页保留想法，可自行选题。';
       if (thought) return;
       panel.querySelector('.mn-add').onclick = () => {
         panel.querySelector('.mn-model').replaceChildren();
