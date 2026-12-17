@@ -179,7 +179,12 @@
 .tv-hero .tv-turn {
   position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
 }
-.tv-hero .tv-action { margin-top: .8cqi; }
+.tv-hero .tv-action { margin-top: .8cqi; font-size: max(12px,1.6cqi); }
+.tv-felt:has(.tv-player) .tv-hero .tv-turn {
+  position: absolute; width: auto; height: auto; clip-path: none;
+  bottom: calc(100% + 3cqi); left: -2cqi; color: var(--tv-muted);
+  background: #27314d; padding: .25em .6em; border-radius: 2em; font-size: max(12px,1.55cqi);
+}
 .tv-hero:not(:has(.tv-hole)) { top: 72%; }
 .tv-hero:not(:has(.tv-hole)) .dealer-marker { top: -3cqi; }
 /* Full tables reserve the central band for pot and cards, even with long style names. */
@@ -246,7 +251,7 @@
     display: flex; flex-direction: column; align-items: center; gap: 11px;
     aspect-ratio: auto; padding: 0 7px 9px; font-size: 15px;
   }
-  .tv-rail { inset: auto 5% 48px; height: clamp(190px,62cqi,294px); box-shadow: none; }
+  .tv-rail { inset: auto 5% 48px; height: clamp(190px,62cqi,294px); max-height: calc(100% - 46px); box-shadow: none; }
   .tv-rail::before { border-width: 1px; outline: none; background: radial-gradient(ellipse,var(--tv-felt),#58599f); }
   .tv-rail::after { border-style: dashed; }
   .tv-meta { position: relative; inset: auto; width: 100%; padding-inline: 6px; }
@@ -283,6 +288,7 @@
   .tv-hero .tv-stack { font-size: 15px; border: none; padding: 0; margin-left: .3em; }
   .tv-felt .tv-hero .dealer-marker { font-size: 14px; width: 26px; height: 26px; top: -38px; right: 2%; }
   .tv-felt .tv-hero .tv-action { width: auto; padding: 4px 12px; margin-top: 4px; font-size: 14px; }
+  .tv-felt:has(.tv-player) .tv-hero .tv-turn { position: static; margin-left: 4px; }
   .tv-felt.tv-duel { padding-top: 18px; }
   .tv-duel .tv-foes { width: min(100% - 90px,360px); }
   .tv-felt.tv-duel .tv-foes .tv-foe:not(.folded) { width: auto; max-width: 100%; }

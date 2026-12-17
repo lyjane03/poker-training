@@ -19,7 +19,8 @@
     const hero = s.idx === 0;
     const acting = actor === s.idx && !s.folded && !s.allIn;
     const pos = esc(s.position);
-    const label = Object.hasOwn(positions, s.position) ? positions[s.position] : '';
+    const short = Object.hasOwn(positions, s.position);
+    const label = short ? positions[s.position] : pos;
     const stack = money(s.stack);
     const player = [s.name, s.styleName].filter(Boolean).map(esc).join(' · ');
     const shown = hero ? hole : s.folded ? [] : s.hole || [];
@@ -30,7 +31,7 @@
       ${shown.length ? `<div class="tv-hole">${shown.map(card).join('')}</div>` :
         !hero && !s.folded ? '<div class="tv-backs" aria-hidden="true"><i></i><i></i></div>' : ''}
       <div class="tv-badge">
-        <span class="tv-position">${hero ? pos ? '你在' : '你' : ''}${label}<b>${pos}</b></span>
+        <span class="tv-position">${hero ? pos ? '你在' : '你' : ''}${label}<b>${short ? pos : ''}</b></span>
         ${!hero && player ? `<span class="tv-player">${player}</span>` : ''}
         ${stack && (!s.folded || hero) ? `<strong class="tv-stack">${stack}</strong>` : ''}
         ${s.idx === dealer ? '<span class="dealer-marker" aria-label="庄家">D</span>' : ''}
@@ -86,11 +87,14 @@
   }
 
   // 每次挂载仅接受一次选择。视图离开时可提前解绑，输入或弹窗期间保留默认行为。
+  const bindings = new WeakMap();
   function bindOptions(root, onChoice) {
+    bindings.get(root)?.();
     const group = root.querySelector('.tv-options');
     const controller = new AbortController();
     const stop = () => controller.abort();
     if (!group) return stop;
+    bindings.set(root, stop);
     group.addEventListener('click', event => {
       const button = event.target.closest('.tv-option');
       if (!button || button.disabled) return;
