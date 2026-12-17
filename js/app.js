@@ -27,7 +27,7 @@
     const panel = TableView.panel({ eyebrow:'位置示范 · 翻牌前', title:'轮到你了，身后还有谁？',
       description:'你坐在按钮位。前面三人都弃了牌，小盲和大盲已经投入筹码，还要等你行动后再决定。',
       bodyHtml:'<p class="demo-note">翻牌后，如果两盲都跟注，他们先行动，你最后行动。先看他们怎么打，再决定是否下注。</p>',
-      footerHtml:'<button class="gold-btn" id="skip-demo">跳过示范，自己选练习</button>' });
+      footerHtml:'<button class="gold-btn" data-open="contrast">试做 3 手</button><button id="skip-demo">跳过示范</button>' });
     $('#daily').innerHTML = TableView.layout(table, panel);
   }
 
@@ -45,13 +45,15 @@
       <div id="suggestion"><strong class="accent">自主练习</strong>
         <h1>同样是顶对，下多大？</h1>
         <p>拿着同一手 A K，只换翻牌。想一想，哪些更弱的牌愿意跟注？</p>
-        <button class="gold-btn" data-open="drill">练翻牌后决策</button>
+        <button class="gold-btn" id="start-contrast" data-open="contrast">练 3 手</button>
+        <button class="gold-link" id="another">换一个</button>
       </div>
       <div class="home-art" aria-hidden="true">
         <div class="home-felt"></div>
         <b data-rank="A">♠</b><b data-rank="K">♥</b>
         <i class="token"></i><i class="token purple"></i><i class="token"></i><i class="token purple"></i>
       </div></div>`;
+    $('#another').onclick = () => switchView('contrast', {variant:'transfer'});
     const draft = Evidence.loadDraft();
     const suggestion = $('#suggestion');
     if (draft && ['quiz','draws','drill','range','contrast'].includes(draft.view)) {
