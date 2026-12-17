@@ -73,6 +73,12 @@ async function runScreen(width, height) {
       for (const [view, controls] of Object.entries(routes)) {
         await enter(tab);
         await click(`#view-${tab}.active [data-open="${view}"]`);
+        if (view === 'equity') {
+          assert.ok(await evaluate('document.querySelector("#calc-btn").disabled'));
+          for (const [who, cards] of [['hero',['As','Kh']],['villain',['Qd','Qc']]]) {
+            for (const card of cards) await click(`#${who}-picker [data-card="${card}"]`);
+          }
+        }
         await check(view, controls, tab + '-' + view);
       }
     }

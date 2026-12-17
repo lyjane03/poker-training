@@ -41,7 +41,7 @@ async function run() {
       await click('#hand-next');
       const data = await evaluate(`(() => {
         const r=Store.loadAll()[0], a=r.details[0].reviews[2].action;
-        const ctx=Evidence.context(r,{sessionId:r.sessionId,index:0,decision:2});
+        const ctx=Evidence.context(r,{sessionId:r.sessionId||r.id,index:0,decision:2});
         return {ctx,net:r.totalDelta,math:Game.reviewDecision(ctx,{type:'call'}).math};
       })()`);
       assert.deepEqual(data.ctx.hole,['Ac','Qc']);
