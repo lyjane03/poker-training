@@ -67,8 +67,8 @@
     }
   }
 
-  function section(name) {
-    if (name === 'range') return rangeMode === 'lookup' ? 'tools' : 'practice';
+  function section(name, mode = rangeMode) {
+    if (name === 'range') return mode === 'lookup' ? 'tools' : 'practice';
     if (['library','equity','tools'].includes(name)) return 'tools';
     return ['game','history'].includes(name) ? name : 'practice';
   }
@@ -81,7 +81,7 @@
     const mode = options.mode || (previous === 'tools' ? 'lookup' : 'quiz');
     const tool = name === 'range' ? mode === 'lookup' : section(name) === 'tools';
     if (tool && previous && was !== 'tools') source = { name:previous, scroll:scrollY, mode:rangeMode };
-    const returning = !tool && source?.name === name;
+    const returning = !tool && source?.name === name && !options.replay && !options.favorites;
     const resume = returning && name !== 'range';
     if (previous !== name || name === 'range') modules[previous]?.pause?.();
     if (name !== 'library') Library.clearReturnContext();
@@ -96,13 +96,12 @@
     });
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v === target));
     back.hidden = !tool || !source;
-    back.textContent = '返回' + (tabs.find(t => t.dataset.view === section(source?.name))?.textContent || '原处');
+    back.textContent = '返回' + (tabs.find(t => t.dataset.view === section(source?.name, source?.mode))?.textContent || '原处');
     $('#show-demo').hidden = !back.hidden;
     if (resume) modules[name]?.resume?.();
     else if (name === 'practice') home();
     else if (name === 'range') {
-      RangeTrainer.render(mode, options);
-      target.querySelector('[data-rmode="'+mode+'"]:not(.primary)')?.click();
+      RangeTrainer.render(mode, {...options, returning});
     } else if (modules[name]?.renderHome) modules[name].renderHome(options);
     else modules[name]?.render(options);
     window.scrollTo(0, returning ? source.scroll : 0);
